@@ -1,26 +1,29 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 
 package com.edgenote.app.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color as AndroidColor
-import android.text.Layout
+import android.text.method.ArrowKeyMovementMethod
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.inputmethod.EditorInfo
-import android.widget.EditText
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,26 +44,52 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.viewinterop.AndroidView
 import com.edgenote.app.data.preferences.EdgeNoteSettings
+import com.edgenote.app.data.preferences.RibbonPosition
+import com.edgenote.app.ui.components.ActiveToolPopup
+import com.edgenote.app.ui.components.AlignmentToolPopup
 import com.edgenote.app.ui.components.ConfirmDialog
 import com.edgenote.app.ui.components.DateFormatUtils
+import com.edgenote.app.ui.components.HeadingToolPopup
+import com.edgenote.app.ui.components.HighlightColorToolPopup
+import com.edgenote.app.ui.components.LineSpacingToolPopup
+import com.edgenote.app.ui.components.ListToolPopup
 import com.edgenote.app.ui.components.NoteColorPickerDialog
 import com.edgenote.app.ui.components.OpenTrashBinIcon
+import com.edgenote.app.ui.components.TextColorToolPopup
 import com.edgenote.app.ui.editor.BlockHeading
+import com.edgenote.app.ui.editor.EditorFormatState
+import com.edgenote.app.ui.editor.ImageAlign
 import com.edgenote.app.ui.editor.InlineFormat
+import com.edgenote.app.ui.editor.ListStyleType
+import com.edgenote.app.ui.editor.NoteBlock
 import com.edgenote.app.ui.editor.NoteExporter
+import com.edgenote.app.ui.editor.RichBlockDocument
 import com.edgenote.app.ui.editor.RichEditController
 import com.edgenote.app.ui.editor.RichEditText
+import com.edgenote.app.ui.editor.TextAlignOption
 import com.edgenote.app.ui.theme.LocalEdgeNoteColors
 import com.edgenote.app.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.delay
@@ -99,12 +128,11 @@ private fun QuickEntryEditorView(
     onBack: () -> Unit
 ) {
     val colors = LocalEdgeNoteColors.current
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var activeId by remember { mutableStateOf(initialId) }
     var title by remember { mutableStateOf("") }
-    var content by remember { mutableStateOf("") }
+    var contentField by remember { mutableStateOf(TextFieldValue("")) }
     var isPinned by remember { mutableStateOf(false) }
     var noteColor by remember { mutableStateOf(settings.defaultNoteColor) }
     var createdAt by remember { mutableStateOf(System.currentTimeMillis()) }
@@ -113,12 +141,16 @@ private fun QuickEntryEditorView(
     var saveStatus by remember { mutableStateOf("Ready") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
 
+    val scrollState = rememberScrollState()
+    val bringIntoViewRequester = remember { BringIntoViewRequester() }
+    var textLayoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+
     LaunchedEffect(initialId) {
         if (!initialId.isNullOrBlank()) {
             viewModel.repository.getQuickEntryById(initialId)?.let { entry ->
                 activeId = entry.id
                 title = entry.title
-                content = entry.content
+                contentField = TextFieldValue(entry.content)
                 isPinned = entry.isPinned
                 noteColor = entry.color
                 createdAt = entry.createdAt
@@ -130,8 +162,23 @@ private fun QuickEntryEditorView(
         isLoaded = true
     }
 
+    // Automatically keep active typing cursor scrolled cleanly into view above IME
+    LaunchedEffect(contentField.selection, textLayoutResult) {
+        val layout = textLayoutResult ?: return@LaunchedEffect
+        val offset = contentField.selection.end.coerceIn(0, layout.layoutInput.text.length)
+        val cursorRect = runCatching { layout.getCursorRect(offset) }.getOrNull() ?: return@LaunchedEffect
+        val paddedRect = Rect(
+            left = cursorRect.left,
+            top = (cursorRect.top - 24f).coerceAtLeast(0f),
+            right = cursorRect.right + 8f,
+            bottom = cursorRect.bottom + 84f
+        )
+        bringIntoViewRequester.bringIntoView(paddedRect)
+    }
+
     suspend fun persistNow() {
         if (!isLoaded) return
+        val content = contentField.text
         if (activeId == null && content.isBlank() && (title.isBlank() || title == "Untitled Note")) return
         saveStatus = "Saving..."
         runCatching {
@@ -145,8 +192,9 @@ private fun QuickEntryEditorView(
         }
     }
 
-    LaunchedEffect(title, content, isPinned, noteColor, isLoaded, settings.autoSave) {
+    LaunchedEffect(title, contentField.text, isPinned, noteColor, isLoaded, settings.autoSave) {
         if (!isLoaded || !settings.autoSave) return@LaunchedEffect
+        val content = contentField.text
         if (activeId == null && content.isBlank() && (title.isBlank() || title == "Untitled Note")) return@LaunchedEffect
         saveStatus = "Editing..."
         delay(settings.autoSaveIntervalMs)
@@ -155,6 +203,9 @@ private fun QuickEntryEditorView(
 
     Scaffold(
         containerColor = colors.mainBackground,
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
         topBar = {
             Row(
                 modifier = Modifier
@@ -200,8 +251,8 @@ private fun QuickEntryEditorView(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
+                .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
             BasicTextField(
                 value = title,
@@ -224,18 +275,22 @@ private fun QuickEntryEditorView(
             HorizontalDivider(color = colors.divider)
             Spacer(modifier = Modifier.height(14.dp))
             BasicTextField(
-                value = content,
-                onValueChange = { content = it },
+                value = contentField,
+                onValueChange = { contentField = it },
+                onTextLayout = { textLayoutResult = it },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.primaryText),
                 cursorBrush = SolidColor(colors.primaryAccent),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .defaultMinSize(minHeight = 320.dp),
+                    .defaultMinSize(minHeight = 360.dp)
+                    .bringIntoViewRequester(bringIntoViewRequester),
                 decorationBox = { inner ->
-                    if (content.isEmpty()) Text("Write quick note...", style = MaterialTheme.typography.bodyLarge, color = colors.secondaryText)
+                    if (contentField.text.isEmpty()) Text("Write quick note...", style = MaterialTheme.typography.bodyLarge, color = colors.secondaryText)
                     inner()
                 }
             )
+            // Bottom clearance ensures the very last line scrolls comfortably above IME / bottom edge
+            Spacer(modifier = Modifier.height(110.dp))
         }
     }
 
@@ -264,23 +319,32 @@ private fun NormalRichNoteEditorView(
     val colors = LocalEdgeNoteColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val richController = remember { RichEditController() }
 
     var activeId by remember { mutableStateOf(initialId) }
     var title by remember { mutableStateOf("") }
     var isTitleCommitted by remember { mutableStateOf(!initialId.isNullOrBlank()) }
-    var plainContent by remember { mutableStateOf("") }
-    var htmlContent by remember { mutableStateOf("") }
+    var blocks by remember { mutableStateOf<List<NoteBlock>>(listOf(NoteBlock.TextBlock())) }
+    var focusedTextBlockId by remember { mutableStateOf<String?>(null) }
+    var selectedTableBlockId by remember { mutableStateOf<String?>(null) }
+    var selectedImageBlockId by remember { mutableStateOf<String?>(null) }
+
+    val controllers = remember { mutableMapOf<String, RichEditController>() }
+    val activeController: RichEditController? = remember(focusedTextBlockId, blocks) {
+        val targetId = focusedTextBlockId
+            ?: blocks.filterIsInstance<NoteBlock.TextBlock>().firstOrNull()?.id
+        targetId?.let { controllers[it] }
+    }
+
+    var formatState by remember { mutableStateOf(EditorFormatState()) }
     var isPinned by remember { mutableStateOf(false) }
     var isFavorite by remember { mutableStateOf(false) }
     var noteColor by remember { mutableStateOf(settings.defaultNoteColor) }
-    var createdAt by remember { mutableStateOf(System.currentTimeMillis()) }
-    var updatedAt by remember { mutableStateOf(System.currentTimeMillis()) }
     var isLoaded by remember { mutableStateOf(false) }
     var saveStatus by remember { mutableStateOf("Ready") }
 
-    // Dynamic formatting & overlay states
-    var activeStyles by remember { mutableStateOf<Set<InlineFormat>>(emptySet()) }
+    // Smart anchor popups & dialogs
+    var activePopup by remember { mutableStateOf<ActiveToolPopup?>(null) }
+    var anchorBoundsMap by remember { mutableStateOf<Map<String, IntRect>>(emptyMap()) }
     var showFullToolbarSheet by remember { mutableStateOf(false) }
     var activeToolCategory by remember { mutableIntStateOf(0) }
     var showRenameDialog by remember { mutableStateOf(false) }
@@ -290,16 +354,17 @@ private fun NormalRichNoteEditorView(
     var showFindReplace by remember { mutableStateOf(false) }
     var showLinkDialog by remember { mutableStateOf(false) }
     var showTableDialog by remember { mutableStateOf(false) }
-    var showTextColorPicker by remember { mutableStateOf(false) }
-    var showHighlightPicker by remember { mutableStateOf(false) }
-    var showFontSizePicker by remember { mutableStateOf(false) }
 
     var findQuery by remember { mutableStateOf("") }
     var replaceQuery by remember { mutableStateOf("") }
     var matchIndex by remember { mutableIntStateOf(0) }
 
-    val matches = remember(findQuery, plainContent) {
-        richController.findMatchIndices(findQuery)
+    val mainScrollState = rememberScrollState()
+    val plainContent = remember(blocks) { RichBlockDocument.serializePlain(blocks) }
+    val htmlContent = remember(blocks) { RichBlockDocument.serializeHtml(blocks) }
+
+    val matches = remember(findQuery, plainContent, focusedTextBlockId) {
+        activeController?.findMatchIndices(findQuery) ?: emptyList()
     }
 
     val wordCount = remember(plainContent) {
@@ -308,11 +373,57 @@ private fun NormalRichNoteEditorView(
     }
     val charCount = plainContent.length
 
+    fun updateAnchor(key: String, bounds: IntRect) {
+        anchorBoundsMap = anchorBoundsMap + (key to bounds)
+    }
+
+    fun ensureController(blockId: String): RichEditController {
+        return controllers.getOrPut(blockId) { RichEditController() }
+    }
+
+    fun insertTableBlock(rows: Int, cols: Int) {
+        val header = List(cols) { idx -> "Col ${idx + 1}" }
+        val body = List((rows - 1).coerceAtLeast(1)) { List(cols) { "" } }
+        val newTable = NoteBlock.TableBlock(rows = listOf(header) + body)
+        val idx = blocks.indexOfFirst { it.id == focusedTextBlockId }.takeIf { it >= 0 } ?: (blocks.lastIndex)
+        val next = blocks.toMutableList()
+        next.add(idx + 1, newTable)
+        if (next.getOrNull(idx + 2) !is NoteBlock.TextBlock) {
+            next.add(idx + 2, NoteBlock.TextBlock())
+        }
+        blocks = next
+        selectedTableBlockId = newTable.id
+        selectedImageBlockId = null
+    }
+
+    fun insertImageBlock(uriStr: String, aspectRatio: Float) {
+        val newImg = NoteBlock.ImageBlock(
+            uri = uriStr,
+            widthFraction = 0.85f,
+            aspectRatio = aspectRatio,
+            alignment = ImageAlign.CENTER
+        )
+        val idx = blocks.indexOfFirst { it.id == focusedTextBlockId }.takeIf { it >= 0 } ?: (blocks.lastIndex)
+        val next = blocks.toMutableList()
+        next.add(idx + 1, newImg)
+        if (next.getOrNull(idx + 2) !is NoteBlock.TextBlock) {
+            next.add(idx + 2, NoteBlock.TextBlock())
+        }
+        blocks = next
+        selectedImageBlockId = newImg.id
+        selectedTableBlockId = null
+    }
+
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        uri?.let { richController.insertImageFromUri(context, it) }
+        uri?.let {
+            val copied = RichBlockDocument.copyImageToAppStorage(context, it)
+            if (copied != null) {
+                insertImageBlock(copied.first, copied.second)
+            }
+        }
     }
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        uri?.let { richController.insertTextAtCursor("\n[Attachment: ${it.lastPathSegment ?: "file"}]\n") }
+        uri?.let { activeController?.insertTextAtCursor("\n[Attachment: ${it.lastPathSegment ?: "file"}]\n") }
     }
     val exportPdfLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
         uri?.let {
@@ -333,22 +444,32 @@ private fun NormalRichNoteEditorView(
                 activeId = note.id
                 title = note.title
                 isTitleCommitted = true
-                plainContent = note.content
-                htmlContent = note.contentHtml
+                blocks = RichBlockDocument.parse(note.contentHtml, note.content)
+                focusedTextBlockId = blocks.filterIsInstance<NoteBlock.TextBlock>().firstOrNull()?.id
                 isPinned = note.isPinned
                 isFavorite = note.isFavorite
                 noteColor = note.color
-                createdAt = note.createdAt
-                updatedAt = note.updatedAt
             }
+        } else {
+            val initialBlock = NoteBlock.TextBlock()
+            blocks = listOf(initialBlock)
+            focusedTextBlockId = initialBlock.id
         }
         isLoaded = true
     }
 
     suspend fun persistNow() {
         if (!isLoaded) return
-        val livePlain = richController.currentPlain().ifEmpty { plainContent }
-        val liveHtml = richController.currentHtml().ifEmpty { htmlContent }
+        val syncedBlocks = blocks.map { b ->
+            if (b is NoteBlock.TextBlock) {
+                val ctrl = controllers[b.id]
+                if (ctrl != null && ctrl.editText != null) {
+                    b.copy(html = ctrl.currentHtml(), plain = ctrl.currentPlain())
+                } else b
+            } else b
+        }
+        val livePlain = RichBlockDocument.serializePlain(syncedBlocks)
+        val liveHtml = RichBlockDocument.serializeHtml(syncedBlocks)
         if (activeId == null && livePlain.isBlank() && title.isBlank()) return
         saveStatus = "Saving..."
         runCatching {
@@ -362,15 +483,13 @@ private fun NormalRichNoteEditorView(
                 color = noteColor
             )
             activeId = saved.id
-            createdAt = saved.createdAt
-            updatedAt = saved.updatedAt
             saveStatus = "Saved"
         }.onFailure {
             saveStatus = "Save failed"
         }
     }
 
-    LaunchedEffect(title, plainContent, htmlContent, isPinned, isFavorite, noteColor, isLoaded, settings.autoSave) {
+    LaunchedEffect(title, htmlContent, isPinned, isFavorite, noteColor, isLoaded, settings.autoSave) {
         if (!isLoaded || !settings.autoSave) return@LaunchedEffect
         if (activeId == null && plainContent.isBlank() && title.isBlank()) return@LaunchedEffect
         saveStatus = "Editing..."
@@ -380,8 +499,176 @@ private fun NormalRichNoteEditorView(
 
     val bgColor = if (noteColor != 0L && colors.isDark) Color(noteColor).copy(alpha = 0.25f) else colors.mainBackground
 
+    @Composable
+    fun FormattingRibbonBar() {
+        var totalDragY by remember { mutableFloatStateOf(0f) }
+        Surface(
+            color = colors.primarySurface,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                if (settings.ribbonPosition == RibbonPosition.BOTTOM) {
+                    HorizontalDivider(color = colors.divider)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Dedicated Drag Handle to move Ribbon smoothly between TOP and BOTTOM
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .width(34.dp)
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .pointerInput(settings.ribbonPosition) {
+                                detectVerticalDragGestures(
+                                    onDragStart = { totalDragY = 0f },
+                                    onVerticalDrag = { change, dragAmount ->
+                                        change.consume()
+                                        totalDragY += dragAmount
+                                        if (settings.ribbonPosition == RibbonPosition.BOTTOM && totalDragY < -52f) {
+                                            viewModel.setRibbonPosition(RibbonPosition.TOP)
+                                            totalDragY = 0f
+                                        } else if (settings.ribbonPosition == RibbonPosition.TOP && totalDragY > 52f) {
+                                            viewModel.setRibbonPosition(RibbonPosition.BOTTOM)
+                                            totalDragY = 0f
+                                        }
+                                    }
+                                )
+                            }
+                            .clickable {
+                                val next = if (settings.ribbonPosition == RibbonPosition.BOTTOM) RibbonPosition.TOP else RibbonPosition.BOTTOM
+                                viewModel.setRibbonPosition(next)
+                            }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DragIndicator,
+                            contentDescription = "Drag formatting ribbon between Top and Bottom",
+                            tint = colors.secondaryText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        RibbonToolBtn(Icons.Rounded.Undo, "Undo", enabled = activeController?.canUndo() == true) {
+                            activeController?.undo()
+                        }
+                        RibbonToolBtn(Icons.Rounded.Redo, "Redo", enabled = activeController?.canRedo() == true) {
+                            activeController?.redo()
+                        }
+                        RibbonToolBtn(
+                            icon = Icons.Rounded.FormatBold,
+                            label = "Bold",
+                            selected = formatState.activeInline.contains(InlineFormat.BOLD),
+                            mixed = formatState.mixedInline.contains(InlineFormat.BOLD)
+                        ) { activeController?.toggleInlineFormat(InlineFormat.BOLD) }
+
+                        RibbonToolBtn(
+                            icon = Icons.Rounded.FormatItalic,
+                            label = "Italic",
+                            selected = formatState.activeInline.contains(InlineFormat.ITALIC),
+                            mixed = formatState.mixedInline.contains(InlineFormat.ITALIC)
+                        ) { activeController?.toggleInlineFormat(InlineFormat.ITALIC) }
+
+                        RibbonToolBtn(
+                            icon = Icons.Rounded.FormatUnderlined,
+                            label = "Underline",
+                            selected = formatState.activeInline.contains(InlineFormat.UNDERLINE),
+                            mixed = formatState.mixedInline.contains(InlineFormat.UNDERLINE)
+                        ) { activeController?.toggleInlineFormat(InlineFormat.UNDERLINE) }
+
+                        RibbonToolBtn(
+                            icon = Icons.Rounded.FormatStrikethrough,
+                            label = "Strikethrough",
+                            selected = formatState.activeInline.contains(InlineFormat.STRIKETHROUGH),
+                            mixed = formatState.mixedInline.contains(InlineFormat.STRIKETHROUGH)
+                        ) { activeController?.toggleInlineFormat(InlineFormat.STRIKETHROUGH) }
+
+                        RibbonToolBtn(
+                            icon = Icons.Rounded.Title,
+                            label = "Heading",
+                            selected = formatState.activeHeading != BlockHeading.NORMAL,
+                            modifier = Modifier.onGloballyPositioned { updateAnchor("HEADING", it.boundsInWindow().roundToIntRect()) }
+                        ) { activePopup = ActiveToolPopup.HEADING }
+
+                        RibbonToolBtn(
+                            icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                            label = "Lists",
+                            selected = formatState.activeListStyle != ListStyleType.NONE,
+                            modifier = Modifier.onGloballyPositioned { updateAnchor("LISTS", it.boundsInWindow().roundToIntRect()) }
+                        ) { activePopup = ActiveToolPopup.LISTS }
+
+                        RibbonToolBtn(
+                            icon = when (formatState.activeAlignment) {
+                                TextAlignOption.CENTER -> Icons.Rounded.FormatAlignCenter
+                                TextAlignOption.RIGHT -> Icons.AutoMirrored.Rounded.FormatAlignRight
+                                TextAlignOption.JUSTIFY -> Icons.Rounded.FormatAlignJustify
+                                TextAlignOption.LEFT -> Icons.AutoMirrored.Rounded.FormatAlignLeft
+                            },
+                            label = "Alignment",
+                            selected = formatState.activeAlignment != TextAlignOption.LEFT,
+                            modifier = Modifier.onGloballyPositioned { updateAnchor("ALIGNMENT", it.boundsInWindow().roundToIntRect()) }
+                        ) { activePopup = ActiveToolPopup.ALIGNMENT }
+
+                        RibbonToolBtn(
+                            icon = Icons.Rounded.FormatColorText,
+                            label = "Text Color",
+                            selected = formatState.activeTextColor != null,
+                            swatchTint = formatState.activeTextColor?.let { Color(it) },
+                            modifier = Modifier.onGloballyPositioned { updateAnchor("TEXT_COLOR", it.boundsInWindow().roundToIntRect()) }
+                        ) { activePopup = ActiveToolPopup.TEXT_COLOR }
+
+                        RibbonToolBtn(
+                            icon = Icons.Rounded.Highlight,
+                            label = "Highlight",
+                            selected = formatState.activeHighlightColor != null,
+                            swatchTint = formatState.activeHighlightColor?.let { Color(it) },
+                            modifier = Modifier.onGloballyPositioned { updateAnchor("HIGHLIGHT", it.boundsInWindow().roundToIntRect()) }
+                        ) { activePopup = ActiveToolPopup.HIGHLIGHT }
+
+                        RibbonToolBtn(
+                            icon = Icons.Rounded.FormatLineSpacing,
+                            label = "Line Spacing",
+                            selected = formatState.lineSpacing != 1.5f,
+                            modifier = Modifier.onGloballyPositioned { updateAnchor("LINE_SPACING", it.boundsInWindow().roundToIntRect()) }
+                        ) { activePopup = ActiveToolPopup.LINE_SPACING }
+
+                        RibbonToolBtn(Icons.Rounded.TableChart, "Insert Table") {
+                            showTableDialog = true
+                        }
+                        RibbonToolBtn(Icons.Rounded.Image, "Insert Image") {
+                            imagePicker.launch("image/*")
+                        }
+                        RibbonToolBtn(Icons.Rounded.FormatClear, "Clear Formatting") {
+                            activeController?.clearFormatting()
+                        }
+                        RibbonToolBtn(Icons.Rounded.MoreHoriz, "All Formatting Tools", selected = showFullToolbarSheet) {
+                            showFullToolbarSheet = !showFullToolbarSheet
+                        }
+                    }
+                }
+                if (settings.ribbonPosition == RibbonPosition.TOP) {
+                    HorizontalDivider(color = colors.divider)
+                }
+            }
+        }
+    }
+
     Scaffold(
         containerColor = bgColor,
+        modifier = Modifier
+            .fillMaxSize()
+            .imePadding(),
         topBar = {
             Column(modifier = Modifier.background(colors.primarySurface)) {
                 Row(
@@ -397,7 +684,6 @@ private fun NormalRichNoteEditorView(
                         Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.primaryText)
                     }
 
-                    // Dynamic App Bar Title (tappable to rename once committed)
                     Column(
                         modifier = Modifier
                             .weight(1f)
@@ -485,6 +771,21 @@ private fun NormalRichNoteEditorView(
                                 onClick = { showMoreMenu = false; showColorDialog = true }
                             )
                             DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (settings.ribbonPosition == RibbonPosition.BOTTOM) "Move Ribbon to Top" else "Move Ribbon to Bottom",
+                                        color = colors.primaryText
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.SwapVert, null, tint = colors.primaryAccent) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    viewModel.setRibbonPosition(
+                                        if (settings.ribbonPosition == RibbonPosition.BOTTOM) RibbonPosition.TOP else RibbonPosition.BOTTOM
+                                    )
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text("Export as PDF", color = colors.primaryText) },
                                 leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, null, tint = colors.primaryText) },
                                 onClick = {
@@ -520,7 +821,6 @@ private fun NormalRichNoteEditorView(
                     }
                 }
 
-                // Internal Content Search + Find & Replace Bar
                 AnimatedVisibility(visible = showFindReplace) {
                     Column(
                         modifier = Modifier
@@ -546,7 +846,7 @@ private fun NormalRichNoteEditorView(
                                 onClick = {
                                     if (matches.isNotEmpty()) {
                                         matchIndex = (matchIndex + 1) % matches.size
-                                        richController.focusMatch(matches[matchIndex])
+                                        activeController?.focusMatch(matches[matchIndex])
                                     }
                                 },
                                 modifier = Modifier.size(40.dp)
@@ -568,59 +868,25 @@ private fun NormalRichNoteEditorView(
                             TextButton(
                                 onClick = {
                                     matches.getOrNull(matchIndex)?.let {
-                                        richController.replaceOne(findQuery, replaceQuery, it)
+                                        activeController?.replaceOne(findQuery, replaceQuery, it)
                                     }
                                 }
                             ) { Text("Replace", color = colors.primaryAccent) }
                             TextButton(
-                                onClick = { richController.replaceAll(findQuery, replaceQuery) }
+                                onClick = { activeController?.replaceAll(findQuery, replaceQuery) }
                             ) { Text("All", color = colors.primaryAccent) }
                         }
                     }
                 }
+
+                if (settings.ribbonPosition == RibbonPosition.TOP) {
+                    FormattingRibbonBar()
+                }
             }
         },
         bottomBar = {
-            // Compact Single-Row Horizontal Formatting Ribbon (keeps Writing Area spacious & works with keyboard)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .imePadding()
-                    .background(colors.primarySurface)
-            ) {
-                HorizontalDivider(color = colors.divider)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(46.dp)
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    RibbonToolBtn(Icons.Rounded.Undo, "Undo", enabled = richController.canUndo()) { richController.undo() }
-                    RibbonToolBtn(Icons.Rounded.Redo, "Redo", enabled = richController.canRedo()) { richController.redo() }
-                    RibbonToolBtn(Icons.Rounded.FormatBold, "Bold", selected = activeStyles.contains(InlineFormat.BOLD)) {
-                        richController.toggleInlineFormat(InlineFormat.BOLD)
-                    }
-                    RibbonToolBtn(Icons.Rounded.FormatItalic, "Italic", selected = activeStyles.contains(InlineFormat.ITALIC)) {
-                        richController.toggleInlineFormat(InlineFormat.ITALIC)
-                    }
-                    RibbonToolBtn(Icons.Rounded.FormatUnderlined, "Underline", selected = activeStyles.contains(InlineFormat.UNDERLINE)) {
-                        richController.toggleInlineFormat(InlineFormat.UNDERLINE)
-                    }
-                    RibbonToolBtn(Icons.Rounded.FormatStrikethrough, "Strikethrough", selected = activeStyles.contains(InlineFormat.STRIKETHROUGH)) {
-                        richController.toggleInlineFormat(InlineFormat.STRIKETHROUGH)
-                    }
-                    RibbonToolBtn(Icons.Rounded.Title, "Heading 1") { richController.applyHeading(BlockHeading.H1) }
-                    RibbonToolBtn(Icons.AutoMirrored.Rounded.FormatListBulleted, "Bullet List") { richController.toggleBulletList() }
-                    RibbonToolBtn(Icons.Rounded.CheckBox, "Checklist") { richController.insertOrToggleChecklist() }
-                    RibbonToolBtn(Icons.Rounded.FormatColorText, "Text Color") { showTextColorPicker = true }
-                    RibbonToolBtn(Icons.Rounded.Highlight, "Highlight") { showHighlightPicker = true }
-                    RibbonToolBtn(Icons.Rounded.MoreHoriz, "All Formatting Tools", selected = showFullToolbarSheet) {
-                        showFullToolbarSheet = !showFullToolbarSheet
-                    }
-                }
+            if (settings.ribbonPosition == RibbonPosition.BOTTOM) {
+                FormattingRibbonBar()
             }
         }
     ) { padding ->
@@ -628,11 +894,12 @@ private fun NormalRichNoteEditorView(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .verticalScroll(mainScrollState)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Dynamic Title System: Shows only for new note until Title is committed, then moves to App Bar!
             AnimatedVisibility(visible = !isTitleCommitted) {
-                Column(modifier = Modifier.padding(bottom = 12.dp)) {
+                Column(modifier = Modifier.padding(bottom = 4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         BasicTextField(
                             value = title,
@@ -681,65 +948,165 @@ private fun NormalRichNoteEditorView(
                 val hintColorInt = colors.secondaryText.toArgb()
                 val fontSizeSp = 15f * settings.fontSizeScale
 
-                AndroidView(
-                    factory = { ctx ->
-                        RichEditText(ctx).apply {
-                            background = null
-                            gravity = Gravity.TOP or Gravity.START
-                            setTextColor(textColorInt)
-                            setHintTextColor(hintColorInt)
-                            hint = "Write your rich note in Bangla or English..."
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp)
-                            inputType = EditorInfo.TYPE_CLASS_TEXT or
-                                EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE or
-                                EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES
-                            setOnClickListener {
-                                // Allow tapping a checklist line to toggle cleanly
-                                richController.toggleChecklistOnCurrentLine()
+                blocks.forEachIndexed { blockIdx, block ->
+                    when (block) {
+                        is NoteBlock.TextBlock -> {
+                            key(block.id) {
+                                val controller = remember(block.id) { ensureController(block.id) }
+                                AndroidView(
+                                    factory = { ctx ->
+                                        RichEditText(ctx).apply {
+                                            background = null
+                                            gravity = Gravity.TOP or Gravity.START
+                                            isVerticalScrollBarEnabled = false
+                                            overScrollMode = View.OVER_SCROLL_NEVER
+                                            movementMethod = ArrowKeyMovementMethod.getInstance()
+                                            setTextColor(textColorInt)
+                                            setHintTextColor(hintColorInt)
+                                            hint = if (blockIdx == 0) "Write your rich note in Bangla or English..." else "Continue writing..."
+                                            setTextSize(TypedValue.COMPLEX_UNIT_SP, fontSizeSp)
+                                            inputType = EditorInfo.TYPE_CLASS_TEXT or
+                                                EditorInfo.TYPE_TEXT_FLAG_MULTI_LINE or
+                                                EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES
+                                            setOnFocusChangeListener { _, hasFocus ->
+                                                if (hasFocus) {
+                                                    focusedTextBlockId = block.id
+                                                    selectedTableBlockId = null
+                                                    selectedImageBlockId = null
+                                                    controller.refreshFormatState()
+                                                }
+                                            }
+                                            setOnClickListener {
+                                                focusedTextBlockId = block.id
+                                                selectedTableBlockId = null
+                                                selectedImageBlockId = null
+                                                controller.toggleChecklistOnCurrentLine()
+                                            }
+                                            controller.onContentChanged = { plain, html ->
+                                                blocks = blocks.map { existing ->
+                                                    if (existing.id == block.id && existing is NoteBlock.TextBlock) {
+                                                        existing.copy(html = html, plain = plain)
+                                                    } else existing
+                                                }
+                                            }
+                                            controller.onFormatStateChanged = { st ->
+                                                if (focusedTextBlockId == null || focusedTextBlockId == block.id) {
+                                                    formatState = st
+                                                }
+                                            }
+                                            controller.attach(this, block.html, block.plain)
+                                        }
+                                    },
+                                    update = { edit ->
+                                        edit.setTextColor(textColorInt)
+                                        edit.setHintTextColor(hintColorInt)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = if (blocks.size == 1) 280.dp else 44.dp)
+                                )
                             }
-                            onSelectionChangedListener = { selStart, selEnd ->
-                                if (selStart != selEnd) {
-                                    val editable = text
-                                    val detected = mutableSetOf<InlineFormat>()
-                                    if (editable != null) {
-                                        val s = minOf(selStart, selEnd).coerceAtLeast(0)
-                                        val e = maxOf(selStart, selEnd).coerceAtMost(editable.length)
-                                        if (editable.getSpans(s, e, android.text.style.StyleSpan::class.java).any { it.style == android.graphics.Typeface.BOLD }) {
-                                            detected += InlineFormat.BOLD
-                                        }
-                                        if (editable.getSpans(s, e, android.text.style.StyleSpan::class.java).any { it.style == android.graphics.Typeface.ITALIC }) {
-                                            detected += InlineFormat.ITALIC
-                                        }
-                                        if (editable.getSpans(s, e, android.text.style.UnderlineSpan::class.java).isNotEmpty()) {
-                                            detected += InlineFormat.UNDERLINE
-                                        }
-                                        if (editable.getSpans(s, e, android.text.style.StrikethroughSpan::class.java).isNotEmpty()) {
-                                            detected += InlineFormat.STRIKETHROUGH
-                                        }
-                                    }
-                                    activeStyles = detected
-                                } else {
-                                    activeStyles = richController.activeInlineStyles
-                                }
-                            }
-                            richController.onContentChanged = { plain, html ->
-                                plainContent = plain
-                                htmlContent = html
-                            }
-                            richController.onSelectionChangedCallback = { activeStyles = it }
-                            richController.attach(this, htmlContent, plainContent)
                         }
-                    },
-                    update = { edit ->
-                        edit.setTextColor(textColorInt)
-                        edit.setHintTextColor(hintColorInt)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                )
+
+                        is NoteBlock.TableBlock -> {
+                            key(block.id) {
+                                InteractiveGridTableBlock(
+                                    table = block,
+                                    isSelected = selectedTableBlockId == block.id,
+                                    onSelect = {
+                                        selectedTableBlockId = block.id
+                                        selectedImageBlockId = null
+                                    },
+                                    onUpdateRows = { nextRows ->
+                                        blocks = blocks.map {
+                                            if (it.id == block.id && it is NoteBlock.TableBlock) it.copy(rows = nextRows) else it
+                                        }
+                                    },
+                                    onDelete = {
+                                        blocks = blocks.filterNot { it.id == block.id }
+                                        selectedTableBlockId = null
+                                    }
+                                )
+                            }
+                        }
+
+                        is NoteBlock.ImageBlock -> {
+                            key(block.id) {
+                                InteractiveResizableImageBlock(
+                                    image = block,
+                                    isSelected = selectedImageBlockId == block.id,
+                                    onSelect = {
+                                        selectedImageBlockId = block.id
+                                        selectedTableBlockId = null
+                                    },
+                                    onUpdate = { updated ->
+                                        blocks = blocks.map {
+                                            if (it.id == block.id) updated else it
+                                        }
+                                    },
+                                    onDelete = {
+                                        blocks = blocks.filterNot { it.id == block.id }
+                                        selectedImageBlockId = null
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
             }
+
+            Spacer(modifier = Modifier.height(110.dp))
         }
+    }
+
+    // --- Smart Compact Anchor Popups ---
+    val preferAbove = settings.ribbonPosition == RibbonPosition.BOTTOM
+    val fallbackAnchor = IntRect(40, 400, 120, 460)
+
+    when (activePopup) {
+        ActiveToolPopup.LISTS -> ListToolPopup(
+            anchorBounds = anchorBoundsMap["LISTS"] ?: fallbackAnchor,
+            preferAbove = preferAbove,
+            activeList = formatState.activeListStyle,
+            onSelect = { activeController?.applyListStyle(it) },
+            onDismiss = { activePopup = null }
+        )
+        ActiveToolPopup.ALIGNMENT -> AlignmentToolPopup(
+            anchorBounds = anchorBoundsMap["ALIGNMENT"] ?: fallbackAnchor,
+            preferAbove = preferAbove,
+            activeAlign = formatState.activeAlignment,
+            onSelect = { activeController?.applyAlignment(it) },
+            onDismiss = { activePopup = null }
+        )
+        ActiveToolPopup.HEADING -> HeadingToolPopup(
+            anchorBounds = anchorBoundsMap["HEADING"] ?: fallbackAnchor,
+            preferAbove = preferAbove,
+            activeHeading = formatState.activeHeading,
+            onSelect = { activeController?.applyHeading(it) },
+            onDismiss = { activePopup = null }
+        )
+        ActiveToolPopup.TEXT_COLOR -> TextColorToolPopup(
+            anchorBounds = anchorBoundsMap["TEXT_COLOR"] ?: fallbackAnchor,
+            preferAbove = preferAbove,
+            activeColor = formatState.activeTextColor,
+            onSelect = { activeController?.applyTextColor(it) },
+            onDismiss = { activePopup = null }
+        )
+        ActiveToolPopup.HIGHLIGHT -> HighlightColorToolPopup(
+            anchorBounds = anchorBoundsMap["HIGHLIGHT"] ?: fallbackAnchor,
+            preferAbove = preferAbove,
+            activeHighlight = formatState.activeHighlightColor,
+            onSelect = { activeController?.applyHighlightSwatch(it) },
+            onDismiss = { activePopup = null }
+        )
+        ActiveToolPopup.LINE_SPACING -> LineSpacingToolPopup(
+            anchorBounds = anchorBoundsMap["LINE_SPACING"] ?: fallbackAnchor,
+            preferAbove = preferAbove,
+            currentSpacing = formatState.lineSpacing,
+            onSelect = { activeController?.setLineSpacing(it) },
+            onDismiss = { activePopup = null }
+        )
+        null -> Unit
     }
 
     // Expandable 7-Category Formatting Sheet
@@ -776,7 +1143,7 @@ private fun NormalRichNoteEditorView(
                             label = { Text(label) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = colors.floatingActionBar,
-                                selectedLabelColor = colors.icon
+                                selectedLabelColor = Color.White
                             )
                         )
                     }
@@ -792,91 +1159,109 @@ private fun NormalRichNoteEditorView(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     when (activeToolCategory) {
-                        0 -> { // Group 01: Text Style
+                        0 -> {
                             ToolRowGrid(
                                 items = listOf(
-                                    Triple("Bold", Icons.Rounded.FormatBold) { richController.toggleInlineFormat(InlineFormat.BOLD) },
-                                    Triple("Italic", Icons.Rounded.FormatItalic) { richController.toggleInlineFormat(InlineFormat.ITALIC) },
-                                    Triple("Underline", Icons.Rounded.FormatUnderlined) { richController.toggleInlineFormat(InlineFormat.UNDERLINE) },
-                                    Triple("Strike", Icons.Rounded.FormatStrikethrough) { richController.toggleInlineFormat(InlineFormat.STRIKETHROUGH) },
-                                    Triple("Superscript", Icons.Rounded.Superscript) { richController.toggleInlineFormat(InlineFormat.SUPERSCRIPT) },
-                                    Triple("Subscript", Icons.Rounded.Subscript) { richController.toggleInlineFormat(InlineFormat.SUBSCRIPT) }
+                                    ToolTileData("Bold", Icons.Rounded.FormatBold, formatState.activeInline.contains(InlineFormat.BOLD)) {
+                                        activeController?.toggleInlineFormat(InlineFormat.BOLD)
+                                    },
+                                    ToolTileData("Italic", Icons.Rounded.FormatItalic, formatState.activeInline.contains(InlineFormat.ITALIC)) {
+                                        activeController?.toggleInlineFormat(InlineFormat.ITALIC)
+                                    },
+                                    ToolTileData("Underline", Icons.Rounded.FormatUnderlined, formatState.activeInline.contains(InlineFormat.UNDERLINE)) {
+                                        activeController?.toggleInlineFormat(InlineFormat.UNDERLINE)
+                                    },
+                                    ToolTileData("Strike", Icons.Rounded.FormatStrikethrough, formatState.activeInline.contains(InlineFormat.STRIKETHROUGH)) {
+                                        activeController?.toggleInlineFormat(InlineFormat.STRIKETHROUGH)
+                                    },
+                                    ToolTileData("Superscript", Icons.Rounded.Superscript, formatState.activeInline.contains(InlineFormat.SUPERSCRIPT)) {
+                                        activeController?.toggleInlineFormat(InlineFormat.SUPERSCRIPT)
+                                    },
+                                    ToolTileData("Subscript", Icons.Rounded.Subscript, formatState.activeInline.contains(InlineFormat.SUBSCRIPT)) {
+                                        activeController?.toggleInlineFormat(InlineFormat.SUBSCRIPT)
+                                    }
                                 )
                             )
                         }
-                        1 -> { // Group 02: Headings & Paragraph
+                        1 -> {
                             ToolRowGrid(
                                 items = listOf(
-                                    Triple("Title", Icons.Rounded.Title) { richController.applyHeading(BlockHeading.TITLE) },
-                                    Triple("Heading 1", Icons.Rounded.FormatSize) { richController.applyHeading(BlockHeading.H1) },
-                                    Triple("Heading 2", Icons.Rounded.FormatSize) { richController.applyHeading(BlockHeading.H2) },
-                                    Triple("Heading 3", Icons.Rounded.FormatSize) { richController.applyHeading(BlockHeading.H3) },
-                                    Triple("Heading 4", Icons.Rounded.FormatSize) { richController.applyHeading(BlockHeading.H4) },
-                                    Triple("Normal", Icons.Rounded.Notes) { richController.applyHeading(BlockHeading.NORMAL) },
-                                    Triple("Quote", Icons.Rounded.FormatQuote) { richController.applyHeading(BlockHeading.QUOTE) }
+                                    ToolTileData("Title", Icons.Rounded.Title, formatState.activeHeading == BlockHeading.TITLE) { activeController?.applyHeading(BlockHeading.TITLE) },
+                                    ToolTileData("Heading 1", Icons.Rounded.FormatSize, formatState.activeHeading == BlockHeading.H1) { activeController?.applyHeading(BlockHeading.H1) },
+                                    ToolTileData("Heading 2", Icons.Rounded.FormatSize, formatState.activeHeading == BlockHeading.H2) { activeController?.applyHeading(BlockHeading.H2) },
+                                    ToolTileData("Heading 3", Icons.Rounded.FormatSize, formatState.activeHeading == BlockHeading.H3) { activeController?.applyHeading(BlockHeading.H3) },
+                                    ToolTileData("Heading 4", Icons.Rounded.FormatSize, formatState.activeHeading == BlockHeading.H4) { activeController?.applyHeading(BlockHeading.H4) },
+                                    ToolTileData("Normal", Icons.Rounded.Notes, formatState.activeHeading == BlockHeading.NORMAL) { activeController?.applyHeading(BlockHeading.NORMAL) },
+                                    ToolTileData("Quote", Icons.Rounded.FormatQuote, formatState.activeHeading == BlockHeading.QUOTE) { activeController?.applyHeading(BlockHeading.QUOTE) }
                                 )
                             )
                         }
-                        2 -> { // Group 03: Text Appearance
+                        2 -> {
                             ToolRowGrid(
                                 items = listOf(
-                                    Triple("Text Color", Icons.Rounded.FormatColorText) { showFullToolbarSheet = false; showTextColorPicker = true },
-                                    Triple("Highlight", Icons.Rounded.Highlight) { showFullToolbarSheet = false; showHighlightPicker = true },
-                                    Triple("Font Size", Icons.Rounded.FormatSize) { showFullToolbarSheet = false; showFontSizePicker = true },
-                                    Triple("Sans Font", Icons.Rounded.FontDownload) { richController.applyFontFamily("sans-serif") },
-                                    Triple("Serif Font", Icons.Rounded.FontDownload) { richController.applyFontFamily("serif") },
-                                    Triple("Mono Font", Icons.Rounded.Code) { richController.applyFontFamily("monospace") },
-                                    Triple("Clear Format", Icons.Rounded.FormatClear) { richController.clearFormatting() }
+                                    ToolTileData("Text Color", Icons.Rounded.FormatColorText, formatState.activeTextColor != null) {
+                                        showFullToolbarSheet = false; activePopup = ActiveToolPopup.TEXT_COLOR
+                                    },
+                                    ToolTileData("Highlight", Icons.Rounded.Highlight, formatState.activeHighlightColor != null) {
+                                        showFullToolbarSheet = false; activePopup = ActiveToolPopup.HIGHLIGHT
+                                    },
+                                    ToolTileData("Sans Font", Icons.Rounded.FontDownload, false) { activeController?.applyFontFamily("sans-serif") },
+                                    ToolTileData("Serif Font", Icons.Rounded.FontDownload, false) { activeController?.applyFontFamily("serif") },
+                                    ToolTileData("Mono Font", Icons.Rounded.Code, false) { activeController?.applyFontFamily("monospace") },
+                                    ToolTileData("Clear Format", Icons.Rounded.FormatClear, false) { activeController?.clearFormatting() }
                                 )
                             )
                         }
-                        3 -> { // Group 04: Lists
+                        3 -> {
                             ToolRowGrid(
                                 items = listOf(
-                                    Triple("Bullet List", Icons.AutoMirrored.Rounded.FormatListBulleted) { richController.toggleBulletList() },
-                                    Triple("Numbered", Icons.Rounded.FormatListNumbered) { richController.insertNumberedList() },
-                                    Triple("Checklist", Icons.Rounded.CheckBox) { richController.insertOrToggleChecklist() },
-                                    Triple("Nested List", Icons.Rounded.SubdirectoryArrowRight) { richController.insertNestedListItem() }
+                                    ToolTileData("Disc Bullet", Icons.AutoMirrored.Rounded.FormatListBulleted, formatState.activeListStyle == ListStyleType.DISC) { activeController?.applyListStyle(ListStyleType.DISC) },
+                                    ToolTileData("Circle", Icons.Rounded.RadioButtonUnchecked, formatState.activeListStyle == ListStyleType.CIRCLE) { activeController?.applyListStyle(ListStyleType.CIRCLE) },
+                                    ToolTileData("Square", Icons.Rounded.CheckBoxOutlineBlank, formatState.activeListStyle == ListStyleType.SQUARE) { activeController?.applyListStyle(ListStyleType.SQUARE) },
+                                    ToolTileData("Numbered", Icons.Rounded.FormatListNumbered, formatState.activeListStyle == ListStyleType.NUMBERED) { activeController?.applyListStyle(ListStyleType.NUMBERED) },
+                                    ToolTileData("Alpha a,b,c", Icons.Rounded.SortByAlpha, formatState.activeListStyle == ListStyleType.ALPHA) { activeController?.applyListStyle(ListStyleType.ALPHA) },
+                                    ToolTileData("Roman i,ii", Icons.Rounded.FormatListNumbered, formatState.activeListStyle == ListStyleType.ROMAN) { activeController?.applyListStyle(ListStyleType.ROMAN) },
+                                    ToolTileData("Checklist", Icons.Rounded.CheckBox, formatState.activeListStyle == ListStyleType.CHECKLIST) { activeController?.applyListStyle(ListStyleType.CHECKLIST) },
+                                    ToolTileData("Nested", Icons.Rounded.SubdirectoryArrowRight, formatState.activeListStyle == ListStyleType.NESTED) { activeController?.applyListStyle(ListStyleType.NESTED) }
                                 )
                             )
                         }
-                        4 -> { // Group 05: Alignment & Spacing
+                        4 -> {
                             ToolRowGrid(
                                 items = listOf(
-                                    Triple("Align Left", Icons.AutoMirrored.Rounded.FormatAlignLeft) { richController.applyAlignment(Layout.Alignment.ALIGN_NORMAL) },
-                                    Triple("Center", Icons.Rounded.FormatAlignCenter) { richController.applyAlignment(Layout.Alignment.ALIGN_CENTER) },
-                                    Triple("Align Right", Icons.AutoMirrored.Rounded.FormatAlignRight) { richController.applyAlignment(Layout.Alignment.ALIGN_OPPOSITE) },
-                                    Triple("Justify", Icons.Rounded.FormatAlignJustify) { richController.applyAlignment(Layout.Alignment.ALIGN_NORMAL) },
-                                    Triple("Indent +", Icons.AutoMirrored.Rounded.FormatIndentIncrease) { richController.changeIndent(true) },
-                                    Triple("Indent -", Icons.AutoMirrored.Rounded.FormatIndentDecrease) { richController.changeIndent(false) },
-                                    Triple("Line Space", Icons.Rounded.FormatLineSpacing) { richController.cycleLineSpacing() },
-                                    Triple("Para Space", Icons.Rounded.VerticalAlignCenter) { richController.cycleParagraphSpacing() }
+                                    ToolTileData("Align Left", Icons.AutoMirrored.Rounded.FormatAlignLeft, formatState.activeAlignment == TextAlignOption.LEFT) { activeController?.applyAlignment(TextAlignOption.LEFT) },
+                                    ToolTileData("Center", Icons.Rounded.FormatAlignCenter, formatState.activeAlignment == TextAlignOption.CENTER) { activeController?.applyAlignment(TextAlignOption.CENTER) },
+                                    ToolTileData("Align Right", Icons.AutoMirrored.Rounded.FormatAlignRight, formatState.activeAlignment == TextAlignOption.RIGHT) { activeController?.applyAlignment(TextAlignOption.RIGHT) },
+                                    ToolTileData("Justify", Icons.Rounded.FormatAlignJustify, formatState.activeAlignment == TextAlignOption.JUSTIFY) { activeController?.applyAlignment(TextAlignOption.JUSTIFY) },
+                                    ToolTileData("Indent +", Icons.AutoMirrored.Rounded.FormatIndentIncrease, false) { activeController?.changeIndent(true) },
+                                    ToolTileData("Indent -", Icons.AutoMirrored.Rounded.FormatIndentDecrease, false) { activeController?.changeIndent(false) },
+                                    ToolTileData("Line Space", Icons.Rounded.FormatLineSpacing, false) { showFullToolbarSheet = false; activePopup = ActiveToolPopup.LINE_SPACING }
                                 )
                             )
                         }
-                        5 -> { // Group 06: Insert
+                        5 -> {
                             ToolRowGrid(
                                 items = listOf(
-                                    Triple("Image", Icons.Rounded.Image) { showFullToolbarSheet = false; imagePicker.launch("image/*") },
-                                    Triple("Hyperlink", Icons.Rounded.Link) { showFullToolbarSheet = false; showLinkDialog = true },
-                                    Triple("Table", Icons.Rounded.TableChart) { showFullToolbarSheet = false; showTableDialog = true },
-                                    Triple("Divider", Icons.Rounded.HorizontalRule) { richController.insertTextAtCursor("\n────────────\n") },
-                                    Triple("Quote Block", Icons.Rounded.FormatQuote) { richController.applyHeading(BlockHeading.QUOTE) },
-                                    Triple("Code Block", Icons.Rounded.Code) { richController.insertCodeBlock() },
-                                    Triple("Attachment", Icons.Rounded.AttachFile) { showFullToolbarSheet = false; filePicker.launch(arrayOf("*/*")) },
-                                    Triple("Date & Time", Icons.Rounded.Event) { richController.insertDateTime() }
+                                    ToolTileData("Image", Icons.Rounded.Image, false) { showFullToolbarSheet = false; imagePicker.launch("image/*") },
+                                    ToolTileData("Hyperlink", Icons.Rounded.Link, false) { showFullToolbarSheet = false; showLinkDialog = true },
+                                    ToolTileData("Table", Icons.Rounded.TableChart, false) { showFullToolbarSheet = false; showTableDialog = true },
+                                    ToolTileData("Divider", Icons.Rounded.HorizontalRule, false) { activeController?.insertTextAtCursor("\n────────────\n") },
+                                    ToolTileData("Quote Block", Icons.Rounded.FormatQuote, false) { activeController?.applyHeading(BlockHeading.QUOTE) },
+                                    ToolTileData("Code Block", Icons.Rounded.Code, false) { activeController?.insertCodeBlock() },
+                                    ToolTileData("Attachment", Icons.Rounded.AttachFile, false) { showFullToolbarSheet = false; filePicker.launch(arrayOf("*/*")) },
+                                    ToolTileData("Date & Time", Icons.Rounded.Event, false) { activeController?.insertDateTime() }
                                 )
                             )
                         }
-                        else -> { // Group 07: Editing
+                        else -> {
                             ToolRowGrid(
                                 items = listOf(
-                                    Triple("Undo", Icons.Rounded.Undo) { richController.undo() },
-                                    Triple("Redo", Icons.Rounded.Redo) { richController.redo() },
-                                    Triple("Find/Replace", Icons.Rounded.FindReplace) { showFullToolbarSheet = false; showFindReplace = true },
-                                    Triple("Select All", Icons.Rounded.SelectAll) { richController.selectAll() },
-                                    Triple("Copy", Icons.Rounded.ContentCopy) { richController.copySelection(context) },
-                                    Triple("Paste", Icons.Rounded.ContentPaste) { richController.pasteFromClipboard(context) }
+                                    ToolTileData("Undo", Icons.Rounded.Undo, false) { activeController?.undo() },
+                                    ToolTileData("Redo", Icons.Rounded.Redo, false) { activeController?.redo() },
+                                    ToolTileData("Find/Replace", Icons.Rounded.FindReplace, false) { showFullToolbarSheet = false; showFindReplace = true },
+                                    ToolTileData("Select All", Icons.Rounded.SelectAll, false) { activeController?.selectAll() },
+                                    ToolTileData("Copy", Icons.Rounded.ContentCopy, false) { activeController?.copySelection(context) },
+                                    ToolTileData("Paste", Icons.Rounded.ContentPaste, false) { activeController?.pasteFromClipboard(context) }
                                 )
                             )
                         }
@@ -886,7 +1271,6 @@ private fun NormalRichNoteEditorView(
         }
     }
 
-    // Rename Note Dialog (Dynamic Title System)
     if (showRenameDialog) {
         var draftTitle by remember(title) { mutableStateOf(title) }
         AlertDialog(
@@ -918,91 +1302,6 @@ private fun NormalRichNoteEditorView(
         )
     }
 
-    if (showTextColorPicker) {
-        val colorPalette = listOf(
-            "Default" to colors.primaryText.toArgb(),
-            "Lavender" to 0xFFA5B4FC.toInt(),
-            "Sky" to 0xFF7DD3FC.toInt(),
-            "Mint" to 0xFF6EE7B7.toInt(),
-            "Amber" to 0xFFFCD34D.toInt(),
-            "Coral" to 0xFFEF5350.toInt()
-        )
-        AlertDialog(
-            onDismissRequest = { showTextColorPicker = false },
-            containerColor = colors.primarySurface,
-            title = { Text("Text Color", color = colors.primaryText) },
-            text = {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    colorPalette.forEach { (label, cInt) ->
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(Color(cInt))
-                                .border(1.dp, colors.divider, CircleShape)
-                                .clickable {
-                                    richController.applyTextColor(cInt)
-                                    showTextColorPicker = false
-                                }
-                        )
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showTextColorPicker = false }) { Text("Close") } }
-        )
-    }
-
-    if (showHighlightPicker) {
-        val hlPalette = listOf(
-            "None" to null,
-            "Indigo" to 0x554F46E5,
-            "Amber" to 0x66F59E0B,
-            "Mint" to 0x5510B981,
-            "Rose" to 0x55EF4444
-        )
-        AlertDialog(
-            onDismissRequest = { showHighlightPicker = false },
-            containerColor = colors.primarySurface,
-            title = { Text("Text Highlight", color = colors.primaryText) },
-            text = {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    hlPalette.forEach { (_, cInt) ->
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(cInt?.let { Color(it) } ?: colors.secondarySurface)
-                                .border(1.dp, colors.divider, CircleShape)
-                                .clickable {
-                                    richController.applyHighlightColor(cInt)
-                                    showHighlightPicker = false
-                                }
-                        )
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showHighlightPicker = false }) { Text("Close") } }
-        )
-    }
-
-    if (showFontSizePicker) {
-        AlertDialog(
-            onDismissRequest = { showFontSizePicker = false },
-            containerColor = colors.primarySurface,
-            title = { Text("Font Size", color = colors.primaryText) },
-            text = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Small" to 0.85f, "Normal" to 1.0f, "Large" to 1.25f, "XL" to 1.5f).forEach { (lbl, scale) ->
-                        OutlinedButton(onClick = { richController.applyFontSize(scale); showFontSizePicker = false }) {
-                            Text(lbl, color = colors.primaryText)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showFontSizePicker = false }) { Text("Close") } }
-        )
-    }
-
     if (showLinkDialog) {
         var linkText by remember { mutableStateOf("") }
         var linkUrl by remember { mutableStateOf("https://") }
@@ -1018,7 +1317,7 @@ private fun NormalRichNoteEditorView(
             },
             confirmButton = {
                 Button(onClick = {
-                    if (linkUrl.isNotBlank()) richController.insertHyperlink(linkText, linkUrl)
+                    if (linkUrl.isNotBlank()) activeController?.insertHyperlink(linkText, linkUrl)
                     showLinkDialog = false
                 }) { Text("Insert") }
             },
@@ -1032,17 +1331,17 @@ private fun NormalRichNoteEditorView(
         AlertDialog(
             onDismissRequest = { showTableDialog = false },
             containerColor = colors.primarySurface,
-            title = { Text("Insert Table", color = colors.primaryText) },
+            title = { Text("Insert Grid Table", color = colors.primaryText) },
             text = {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Rows: $rows", color = colors.primaryText)
                     TextButton(onClick = { rows = (rows % 6) + 2 }) { Text("Change") }
                     Text("Cols: $cols", color = colors.primaryText)
-                    TextButton(onClick = { cols = (cols % 4) + 2 }) { Text("Change") }
+                    TextButton(onClick = { cols = (cols % 5) + 2 }) { Text("Change") }
                 }
             },
             confirmButton = {
-                Button(onClick = { richController.insertTable(rows, cols); showTableDialog = false }) { Text("Insert") }
+                Button(onClick = { insertTableBlock(rows, cols); showTableDialog = false }) { Text("Insert") }
             },
             dismissButton = { TextButton(onClick = { showTableDialog = false }) { Text("Cancel") } }
         )
@@ -1072,18 +1371,293 @@ private fun NormalRichNoteEditorView(
 }
 
 @Composable
+private fun InteractiveGridTableBlock(
+    table: NoteBlock.TableBlock,
+    isSelected: Boolean,
+    onSelect: () -> Unit,
+    onUpdateRows: (List<List<String>>) -> Unit,
+    onDelete: () -> Unit
+) {
+    val colors = LocalEdgeNoteColors.current
+    val borderColor = if (isSelected) colors.primaryAccent else colors.divider
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .border(1.dp, borderColor, RoundedCornerShape(12.dp))
+            .background(colors.primarySurface.copy(alpha = 0.7f))
+            .clickable { onSelect() }
+            .padding(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (isSelected) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TableActionChip("+ Row") {
+                    val colCount = table.rows.firstOrNull()?.size ?: 2
+                    onUpdateRows(table.rows + listOf(List(colCount) { "" }))
+                }
+                TableActionChip("- Row", enabled = table.rows.size > 1) {
+                    if (table.rows.size > 1) onUpdateRows(table.rows.dropLast(1))
+                }
+                TableActionChip("+ Col") {
+                    onUpdateRows(table.rows.mapIndexed { rIdx, row ->
+                        row + if (rIdx == 0) "Col ${row.size + 1}" else ""
+                    })
+                }
+                TableActionChip("- Col", enabled = (table.rows.firstOrNull()?.size ?: 0) > 1) {
+                    if ((table.rows.firstOrNull()?.size ?: 0) > 1) {
+                        onUpdateRows(table.rows.map { it.dropLast(1) })
+                    }
+                }
+                TableActionChip("Remove", isDestructive = true, onClick = onDelete)
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .border(1.dp, colors.divider)
+        ) {
+            table.rows.forEachIndexed { rIdx, row ->
+                Row(modifier = Modifier.height(IntrinsicSize.Min)) {
+                    row.forEachIndexed { cIdx, cellText ->
+                        val isHeader = rIdx == 0
+                        Box(
+                            modifier = Modifier
+                                .width(116.dp)
+                                .fillMaxHeight()
+                                .background(if (isHeader) colors.secondarySurface else Color.Transparent)
+                                .border(0.5.dp, colors.divider)
+                                .padding(horizontal = 8.dp, vertical = 7.dp)
+                        ) {
+                            BasicTextField(
+                                value = cellText,
+                                onValueChange = { updated ->
+                                    val next = table.rows.mapIndexed { ri, r ->
+                                        if (ri == rIdx) r.mapIndexed { ci, c -> if (ci == cIdx) updated else c }
+                                        else r
+                                    }
+                                    onUpdateRows(next)
+                                },
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = colors.primaryText,
+                                    fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal
+                                ),
+                                cursorBrush = SolidColor(colors.primaryAccent),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged { if (it.isFocused) onSelect() },
+                                decorationBox = { inner ->
+                                    if (cellText.isEmpty()) {
+                                        Text(
+                                            if (isHeader) "Header" else "Cell",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = colors.secondaryText.copy(alpha = 0.6f)
+                                        )
+                                    }
+                                    inner()
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TableActionChip(
+    label: String,
+    enabled: Boolean = true,
+    isDestructive: Boolean = false,
+    onClick: () -> Unit
+) {
+    val colors = LocalEdgeNoteColors.current
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = colors.secondarySurface,
+        border = BorderStroke(1.dp, if (isDestructive) colors.error.copy(alpha = 0.5f) else colors.divider),
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = when {
+                !enabled -> colors.secondaryText.copy(alpha = 0.4f)
+                isDestructive -> colors.error
+                else -> colors.primaryAccent
+            },
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
+        )
+    }
+}
+
+@Composable
+private fun InteractiveResizableImageBlock(
+    image: NoteBlock.ImageBlock,
+    isSelected: Boolean,
+    onSelect: () -> Unit,
+    onUpdate: (NoteBlock.ImageBlock) -> Unit,
+    onDelete: () -> Unit
+) {
+    val colors = LocalEdgeNoteColors.current
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val bitmap = remember(image.uri) { RichBlockDocument.loadBitmap(context, image.uri) }
+    var containerWidthPx by remember { mutableIntStateOf(800) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { containerWidthPx = it.size.width.coerceAtLeast(240) },
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (isSelected) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(colors.secondarySurface)
+                    .border(1.dp, colors.divider, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    "${(image.widthFraction * 100).toInt()}%",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.primaryAccent
+                )
+                Spacer(Modifier.weight(1f))
+                ImageAlign.entries.forEach { align ->
+                    val icon = when (align) {
+                        ImageAlign.LEFT -> Icons.AutoMirrored.Rounded.FormatAlignLeft
+                        ImageAlign.CENTER -> Icons.Rounded.FormatAlignCenter
+                        ImageAlign.RIGHT -> Icons.AutoMirrored.Rounded.FormatAlignRight
+                    }
+                    IconButton(
+                        onClick = { onUpdate(image.copy(alignment = align)) },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            icon,
+                            contentDescription = align.name,
+                            tint = if (image.alignment == align) colors.primaryAccent else colors.secondaryText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Remove image", tint = colors.error, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+
+        val boxAlignment = when (image.alignment) {
+            ImageAlign.LEFT -> Alignment.CenterStart
+            ImageAlign.CENTER -> Alignment.Center
+            ImageAlign.RIGHT -> Alignment.CenterEnd
+        }
+
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = boxAlignment) {
+            val widthDp = with(density) { (containerWidthPx * image.widthFraction).toDp() }
+            Box(
+                modifier = Modifier
+                    .width(widthDp)
+                    .aspectRatio(image.aspectRatio)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(
+                        width = if (isSelected) 2.dp else 1.dp,
+                        color = if (isSelected) colors.primaryAccent else colors.divider,
+                        shape = RoundedCornerShape(12.dp)
+                    )
+                    .clickable { onSelect() }
+            ) {
+                if (bitmap != null) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = "Inserted image",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxSize().background(colors.secondarySurface),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(Icons.Rounded.BrokenImage, contentDescription = null, tint = colors.secondaryText)
+                    }
+                }
+
+                // 4 Touch-Friendly Corner Resize Handles (Proportional Aspect-Ratio Locked)
+                if (isSelected) {
+                    val handleAlignments = listOf(
+                        Alignment.TopStart to -1f,
+                        Alignment.TopEnd to 1f,
+                        Alignment.BottomStart to -1f,
+                        Alignment.BottomEnd to 1f
+                    )
+                    handleAlignments.forEach { (align, dirX) ->
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .align(align)
+                                .size(38.dp)
+                                .pointerInput(image.id, containerWidthPx) {
+                                    detectDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        val deltaFraction = (dragAmount.x * dirX) / containerWidthPx.toFloat()
+                                        val nextFraction = (image.widthFraction + deltaFraction).coerceIn(0.30f, 1.0f)
+                                        onUpdate(image.copy(widthFraction = nextFraction))
+                                    }
+                                }
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.primaryAccent)
+                                    .border(2.dp, colors.mainBackground, CircleShape)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun RibbonToolBtn(
     icon: ImageVector,
     label: String,
     selected: Boolean = false,
+    mixed: Boolean = false,
     enabled: Boolean = true,
+    swatchTint: Color? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val colors = LocalEdgeNoteColors.current
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (selected) colors.floatingActionBar else Color.Transparent,
-        modifier = Modifier
+        color = when {
+            selected -> colors.floatingActionBar
+            mixed -> colors.floatingActionBar.copy(alpha = 0.45f)
+            else -> Color.Transparent
+        },
+        modifier = modifier
             .size(40.dp)
             .clip(RoundedCornerShape(10.dp))
             .clickable(enabled = enabled, onClick = onClick)
@@ -1094,43 +1668,70 @@ private fun RibbonToolBtn(
                 contentDescription = label,
                 tint = when {
                     !enabled -> colors.secondaryText.copy(alpha = 0.35f)
+                    swatchTint != null -> swatchTint
                     selected -> Color.White
                     else -> colors.primaryText
                 },
                 modifier = Modifier.size(20.dp)
             )
+            if (mixed && !selected) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(5.dp)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(colors.primaryAccent)
+                )
+            }
         }
     }
 }
 
+private data class ToolTileData(
+    val label: String,
+    val icon: ImageVector,
+    val active: Boolean,
+    val onClick: () -> Unit
+)
+
 @Composable
-private fun ToolRowGrid(
-    items: List<Triple<String, ImageVector, () -> Unit>>
-) {
+private fun ToolRowGrid(items: List<ToolTileData>) {
     val colors = LocalEdgeNoteColors.current
     items.chunked(3).forEach { row ->
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            row.forEach { (label, icon, action) ->
+            row.forEach { item ->
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = colors.secondarySurface,
-                    border = BorderStroke(1.dp, colors.divider),
+                    color = if (item.active) colors.floatingActionBar else colors.secondarySurface,
+                    border = BorderStroke(1.dp, if (item.active) colors.primaryAccent else colors.divider),
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = 52.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .clickable(onClick = action)
+                        .clickable(onClick = item.onClick)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(icon, contentDescription = null, tint = colors.primaryAccent, modifier = Modifier.size(18.dp))
-                        Text(label, style = MaterialTheme.typography.labelMedium, color = colors.primaryText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Icon(
+                            item.icon,
+                            contentDescription = null,
+                            tint = if (item.active) Color.White else colors.primaryAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            item.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (item.active) Color.White else colors.primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }

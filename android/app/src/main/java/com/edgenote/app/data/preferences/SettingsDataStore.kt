@@ -19,6 +19,7 @@ enum class HandleSide { LEFT, RIGHT }
 enum class HandleSize { SMALL, MEDIUM, LARGE }
 enum class ThemeMode { DARK, LIGHT, SYSTEM }
 enum class ViewMode { LIST, GRID }
+enum class RibbonPosition { TOP, BOTTOM }
 enum class SortOption {
     RECENTLY_EDITED,
     RECENTLY_CREATED,
@@ -54,6 +55,7 @@ data class EdgeNoteSettings(
     val confirmBeforeDelete: Boolean = true,
     val autoSaveIntervalMs: Long = 650L,
     val trashRetentionDays: Int = 30,
+    val ribbonPosition: RibbonPosition = RibbonPosition.BOTTOM,
 
     // Crash-safe quick draft recovery
     val draftTargetId: String = "",
@@ -91,6 +93,7 @@ class SettingsDataStore(private val context: Context) {
         val CONFIRM_BEFORE_DELETE = booleanPreferencesKey("confirm_before_delete")
         val AUTO_SAVE_INTERVAL_MS = longPreferencesKey("auto_save_interval_ms")
         val TRASH_RETENTION_DAYS = intPreferencesKey("trash_retention_days")
+        val RIBBON_POSITION = stringPreferencesKey("ribbon_position")
 
         val DRAFT_TARGET_ID = stringPreferencesKey("draft_target_id")
         val DRAFT_TITLE = stringPreferencesKey("draft_title")
@@ -126,6 +129,7 @@ class SettingsDataStore(private val context: Context) {
             confirmBeforeDelete = prefs[Keys.CONFIRM_BEFORE_DELETE] ?: true,
             autoSaveIntervalMs = prefs[Keys.AUTO_SAVE_INTERVAL_MS] ?: 650L,
             trashRetentionDays = prefs[Keys.TRASH_RETENTION_DAYS] ?: 30,
+            ribbonPosition = runCatching { RibbonPosition.valueOf(prefs[Keys.RIBBON_POSITION] ?: "BOTTOM") }.getOrDefault(RibbonPosition.BOTTOM),
 
             draftTargetId = prefs[Keys.DRAFT_TARGET_ID] ?: "",
             draftTitle = prefs[Keys.DRAFT_TITLE] ?: "",
@@ -160,6 +164,7 @@ class SettingsDataStore(private val context: Context) {
     suspend fun updateConfirmBeforeDelete(confirm: Boolean) = context.dataStore.edit { it[Keys.CONFIRM_BEFORE_DELETE] = confirm }
     suspend fun updateAutoSaveInterval(ms: Long) = context.dataStore.edit { it[Keys.AUTO_SAVE_INTERVAL_MS] = ms }
     suspend fun updateTrashRetentionDays(days: Int) = context.dataStore.edit { it[Keys.TRASH_RETENTION_DAYS] = days }
+    suspend fun updateRibbonPosition(position: RibbonPosition) = context.dataStore.edit { it[Keys.RIBBON_POSITION] = position.name }
 
     suspend fun saveDraft(targetId: String, title: String, content: String, isRegularNote: Boolean) {
         context.dataStore.edit {

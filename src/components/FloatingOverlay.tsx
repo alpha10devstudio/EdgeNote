@@ -572,7 +572,7 @@ export const FloatingOverlay: React.FC<FloatingOverlayProps> = ({
                 }}
                 placeholder="Write quick note in Bangla or English..."
                 aria-label="Quick Note Content"
-                className="w-full flex-1 px-4 py-3 bg-transparent resize-none text-[15px] leading-relaxed text-[var(--edge-text)] placeholder:text-[var(--edge-muted)] focus:outline-none"
+                className="w-full flex-1 min-h-0 px-4 py-3 pb-10 bg-transparent resize-none overflow-y-auto overscroll-contain text-[15px] leading-relaxed text-[var(--edge-text)] placeholder:text-[var(--edge-muted)] focus:outline-none"
               />
               <div className="px-4 pb-1.5 text-right text-[11px] font-mono-tabular text-[var(--edge-muted)]">
                 {content.length} chars

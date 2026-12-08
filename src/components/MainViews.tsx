@@ -1245,6 +1245,7 @@ export const FullNoteEditorView: React.FC<{
   regularNotes: RegularNote[];
   quickEntries: QuickNoteEntry[];
   settings: EdgeNoteSettings;
+  onUpdateSettings: (patch: Partial<EdgeNoteSettings>) => void;
   onSaveRegular: (p: {
     id: string | null;
     title: string;
@@ -1272,6 +1273,7 @@ export const FullNoteEditorView: React.FC<{
   regularNotes,
   quickEntries,
   settings,
+  onUpdateSettings,
   onSaveRegular,
   onSaveQuick,
   onDuplicateRegular,
@@ -1287,6 +1289,7 @@ export const FullNoteEditorView: React.FC<{
         noteId={noteId}
         existing={existingRegular}
         settings={settings}
+        onUpdateSettings={onUpdateSettings}
         onSaveRegular={onSaveRegular}
         onDuplicateRegular={onDuplicateRegular}
         onTrashRegular={onTrashRegular}
@@ -1353,10 +1356,10 @@ const QuickEntryEditorView: React.FC<{
   return (
     <div
       style={{ backgroundColor: color ? color : 'var(--edge-surface)' }}
-      className="rounded-[20px] border border-[var(--edge-divider)] overflow-hidden flex flex-col min-h-[72vh]"
+      className="rounded-[20px] border border-[var(--edge-divider)] overflow-hidden flex flex-col h-[calc(100vh-5.5rem)] lg:h-[calc(100vh-6rem)]"
     >
       {/* Top Toolbar */}
-      <div className="px-3 py-2 border-b border-[var(--edge-divider)] flex items-center justify-between gap-2 bg-[var(--edge-surface)]">
+      <div className="shrink-0 px-3 py-2 border-b border-[var(--edge-divider)] flex items-center justify-between gap-2 bg-[var(--edge-surface)]">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -1474,7 +1477,7 @@ const QuickEntryEditorView: React.FC<{
       </div>
 
       {showColorMenu && (
-        <div className="px-4 py-2.5 bg-[var(--edge-secondary)] border-b border-[var(--edge-divider)] flex items-center gap-2.5 overflow-x-auto">
+        <div className="shrink-0 px-4 py-2.5 bg-[var(--edge-secondary)] border-b border-[var(--edge-divider)] flex items-center gap-2.5 overflow-x-auto">
           {NOTE_COLORS.map((c) => (
             <button
               key={c.label}
@@ -1484,7 +1487,7 @@ const QuickEntryEditorView: React.FC<{
                 setShowColorMenu(false);
               }}
               style={{ backgroundColor: c.value || 'var(--edge-surface)' }}
-              className={`w-7 h-7 rounded-full border ${
+              className={`w-7 h-7 rounded-full border shrink-0 ${
                 color === c.value ? 'border-2 border-[var(--edge-accent)]' : 'border-[var(--edge-divider)]'
               }`}
               aria-label={c.label}
@@ -1493,21 +1496,21 @@ const QuickEntryEditorView: React.FC<{
         </div>
       )}
 
-      <div className="p-5 flex-1 flex flex-col gap-3">
+      <div className="p-5 flex-1 min-h-0 flex flex-col gap-3">
         <input
           type="text"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Untitled Note"
-          className="w-full bg-transparent text-2xl font-bold text-[var(--edge-text)] placeholder:text-[var(--edge-muted)] focus:outline-none"
+          className="shrink-0 w-full bg-transparent text-2xl font-bold text-[var(--edge-text)] placeholder:text-[var(--edge-muted)] focus:outline-none"
         />
         {existing && (
-          <div className="text-xs text-[var(--edge-muted)] font-mono-tabular">
+          <div className="shrink-0 text-xs text-[var(--edge-muted)] font-mono-tabular">
             Created {formatFullDateTime(existing.createdAt)} · Edited{' '}
             {formatFullDateTime(existing.updatedAt)}
           </div>
         )}
-        <div className="h-px bg-[var(--edge-divider)]" />
+        <div className="shrink-0 h-px bg-[var(--edge-divider)]" />
         <textarea
           value={content}
           onChange={(e) => {
@@ -1515,7 +1518,7 @@ const QuickEntryEditorView: React.FC<{
             setContent(e.target.value);
           }}
           placeholder="Start writing in Bangla or English..."
-          className="w-full flex-1 min-h-[320px] bg-transparent resize-none text-[15px] leading-relaxed text-[var(--edge-text)] placeholder:text-[var(--edge-muted)] focus:outline-none"
+          className="w-full flex-1 min-h-[220px] pb-16 bg-transparent resize-none overflow-y-auto overscroll-contain text-[15px] leading-relaxed text-[var(--edge-text)] placeholder:text-[var(--edge-muted)] focus:outline-none"
         />
       </div>
 

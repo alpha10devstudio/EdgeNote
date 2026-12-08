@@ -10,6 +10,7 @@ import com.edgenote.app.data.local.RegularNoteEntity
 import com.edgenote.app.data.preferences.EdgeNoteSettings
 import com.edgenote.app.data.preferences.HandleSide
 import com.edgenote.app.data.preferences.HandleSize
+import com.edgenote.app.data.preferences.RibbonPosition
 import com.edgenote.app.data.preferences.SortOption
 import com.edgenote.app.data.preferences.ThemeMode
 import com.edgenote.app.data.preferences.ViewMode
@@ -183,6 +184,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setConfirmBeforeDelete(confirm: Boolean) = viewModelScope.launch { settingsStore.updateConfirmBeforeDelete(confirm) }
     fun setAutoSaveInterval(ms: Long) = viewModelScope.launch { settingsStore.updateAutoSaveInterval(ms) }
     fun setTrashRetentionDays(days: Int) = viewModelScope.launch { settingsStore.updateTrashRetentionDays(days) }
+    fun setRibbonPosition(pos: RibbonPosition) = viewModelScope.launch { settingsStore.updateRibbonPosition(pos) }
 
     suspend fun exportBackupJson(): String = repository.exportAllAsJson()
     suspend fun importBackupJson(json: String): Int = repository.importAllFromJson(json)

@@ -42,6 +42,7 @@ export const DEFAULT_SETTINGS: EdgeNoteSettings = {
   confirmBeforeDelete: true,
   autoSaveIntervalMs: 650,
   trashRetentionDays: 30,
+  ribbonPosition: 'BOTTOM',
 };
 
 export function getLocalDateString(date = new Date()): string {

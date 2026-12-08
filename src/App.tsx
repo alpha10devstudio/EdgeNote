@@ -244,6 +244,7 @@ export default function App() {
               regularNotes={store.regularNotes}
               quickEntries={store.quickEntries}
               settings={store.settings}
+              onUpdateSettings={store.updateSettings}
               onSaveRegular={store.saveRegularNote}
               onSaveQuick={store.saveQuickEntry}
               onDuplicateRegular={store.duplicateRegularNote}

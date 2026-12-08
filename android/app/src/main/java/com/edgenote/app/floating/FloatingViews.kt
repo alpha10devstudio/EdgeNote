@@ -384,11 +384,12 @@ fun QuickNotePanelContent(
                 HorizontalDivider(color = colors.divider.copy(alpha = 0.5f))
 
                 // Main Multiline Text Editor
+                val panelScrollState = rememberScrollState()
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
+                        .verticalScroll(panelScrollState)
                         .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
                     BasicTextField(
@@ -404,7 +405,8 @@ fun QuickNotePanelContent(
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.primaryText),
                         cursorBrush = SolidColor(colors.primaryAccent),
                         modifier = Modifier
-                            .fillMaxSize()
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 140.dp)
                             .focusRequester(focusRequester),
                         decorationBox = { inner ->
                             if (initialContent.isEmpty()) {

@@ -2,6 +2,7 @@ export type HandleSide = 'LEFT' | 'RIGHT';
 export type HandleSize = 'SMALL' | 'MEDIUM' | 'LARGE';
 export type ThemeMode = 'DARK' | 'LIGHT' | 'SYSTEM';
 export type ViewMode = 'LIST' | 'GRID';
+export type RibbonPosition = 'TOP' | 'BOTTOM';
 export type SortOption =
   | 'RECENTLY_EDITED'
   | 'RECENTLY_CREATED'
@@ -69,6 +70,7 @@ export interface EdgeNoteSettings {
   confirmBeforeDelete: boolean;
   autoSaveIntervalMs: 400 | 650 | 1200;
   trashRetentionDays: 7 | 30 | 90;
+  ribbonPosition: RibbonPosition;
 }
 
 export interface QuickDraft {
