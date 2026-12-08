@@ -124,7 +124,9 @@ class NoteRepository(
         id: String?,
         title: String,
         content: String,
+        contentHtml: String = "",
         isPinned: Boolean = false,
+        isFavorite: Boolean = false,
         color: Long = 0L
     ): RegularNoteEntity {
         val now = System.currentTimeMillis()
@@ -135,7 +137,9 @@ class NoteRepository(
             existing.copy(
                 title = resolvedTitle,
                 content = content,
+                contentHtml = contentHtml,
                 isPinned = isPinned,
+                isFavorite = isFavorite,
                 color = color,
                 updatedAt = now
             )
@@ -144,9 +148,11 @@ class NoteRepository(
                 id = id?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString(),
                 title = resolvedTitle,
                 content = content,
+                contentHtml = contentHtml,
                 createdAt = now,
                 updatedAt = now,
                 isPinned = isPinned,
+                isFavorite = isFavorite,
                 color = color,
                 isTrashed = false,
                 trashedAt = null
@@ -159,6 +165,16 @@ class NoteRepository(
     suspend fun togglePinRegularNote(id: String) {
         val existing = regularNoteDao.getNoteById(id) ?: return
         regularNoteDao.setPinned(id, !existing.isPinned, System.currentTimeMillis())
+    }
+
+    suspend fun toggleFavoriteRegularNote(id: String) {
+        val existing = regularNoteDao.getNoteById(id) ?: return
+        regularNoteDao.setFavorite(id, !existing.isFavorite, System.currentTimeMillis())
+    }
+
+    suspend fun renameRegularNote(id: String, newTitle: String) {
+        val resolved = newTitle.trim().ifBlank { "Untitled Note" }
+        regularNoteDao.updateTitle(id, resolved, System.currentTimeMillis())
     }
 
     suspend fun duplicateRegularNote(id: String): RegularNoteEntity? {
@@ -208,7 +224,7 @@ class NoteRepository(
 
         val root = JSONObject().apply {
             put("app", "EdgeNote")
-            put("version", 1)
+            put("version", 2)
             put("exportedAt", System.currentTimeMillis())
 
             put("dailyNotes", JSONArray().apply {
@@ -243,9 +259,11 @@ class NoteRepository(
                         put("id", r.id)
                         put("title", r.title)
                         put("content", r.content)
+                        put("contentHtml", r.contentHtml)
                         put("createdAt", r.createdAt)
                         put("updatedAt", r.updatedAt)
                         put("isPinned", r.isPinned)
+                        put("isFavorite", r.isFavorite)
                         put("color", r.color)
                         put("isTrashed", r.isTrashed)
                         put("trashedAt", r.trashedAt ?: JSONObject.NULL)
@@ -303,9 +321,11 @@ class NoteRepository(
                     id = obj.getString("id"),
                     title = obj.optString("title", "Untitled Note"),
                     content = obj.optString("content", ""),
+                    contentHtml = obj.optString("contentHtml", ""),
                     createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
                     updatedAt = obj.optLong("updatedAt", System.currentTimeMillis()),
                     isPinned = obj.optBoolean("isPinned", false),
+                    isFavorite = obj.optBoolean("isFavorite", false),
                     color = obj.optLong("color", 0L),
                     isTrashed = obj.optBoolean("isTrashed", false),
                     trashedAt = if (obj.isNull("trashedAt")) null else obj.optLong("trashedAt")

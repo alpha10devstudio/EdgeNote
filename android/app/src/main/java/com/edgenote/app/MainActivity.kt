@@ -9,6 +9,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -48,7 +50,11 @@ class MainActivity : ComponentActivity() {
             val trashedNotes by viewModel.trashedNotes.collectAsState()
             val searchQuery by viewModel.searchQuery.collectAsState()
             val selectedDailyDate by viewModel.selectedDailyDate.collectAsState()
+            val initReady by viewModel.initReady.collectAsState()
+            val initProgress by viewModel.initProgress.collectAsState()
+            val initError by viewModel.initError.collectAsState()
 
+            var showSplash by remember { mutableStateOf(true) }
             var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(this)) }
 
             val lifecycleOwner = LocalLifecycleOwner.current
@@ -80,15 +86,29 @@ class MainActivity : ComponentActivity() {
                 accentHex = settings.accentColor,
                 fontScale = settings.fontSizeScale
             ) {
-                val colors = LocalEdgeNoteColors.current
-                val navController = rememberNavController()
-                val backStack by navController.currentBackStackEntryAsState()
-                val currentRoute = backStack?.destination?.route
+                Crossfade(
+                    targetState = showSplash,
+                    animationSpec = tween(durationMillis = 300),
+                    label = "SplashToApp"
+                ) { isSplashVisible ->
+                    if (isSplashVisible) {
+                        AnimatedSplashScreen(
+                            initReady = initReady,
+                            initProgress = initProgress,
+                            initError = initError,
+                            onFinished = { showSplash = false },
+                            onRetry = { showSplash = false }
+                        )
+                    } else {
+                        val colors = LocalEdgeNoteColors.current
+                        val navController = rememberNavController()
+                        val backStack by navController.currentBackStackEntryAsState()
+                        val currentRoute = backStack?.destination?.route
 
-                val showBottomBar = currentRoute in setOf("notes", "pinned", "recent", "settings")
+                        val showBottomBar = currentRoute in setOf("notes", "pinned", "recent", "settings")
 
-                Scaffold(
-                    containerColor = colors.mainBackground,
+                        Scaffold(
+                            containerColor = colors.mainBackground,
                     bottomBar = {
                         if (showBottomBar) {
                             NavigationBar(
@@ -214,6 +234,7 @@ class MainActivity : ComponentActivity() {
                                     onBack = { navController.popBackStack() },
                                     onRestore = viewModel::restoreRegularNote,
                                     onDeletePermanently = viewModel::deleteRegularNotePermanently,
+                                    onBulkDeletePermanently = viewModel::bulkDeletePermanently,
                                     onEmptyTrash = viewModel::emptyTrash
                                 )
                             }
@@ -236,6 +257,8 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
+                    }
+                }
                     }
                 }
             }

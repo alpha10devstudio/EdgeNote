@@ -406,9 +406,9 @@ fun SettingsScreen(
 
     if (showClearConfirm) {
         ConfirmDialog(
-            title = "Clear all EdgeNote data?",
-            message = "This permanently erases all Daily Quick Notes, Regular Notes, and Trash.",
-            confirmLabel = "Clear Everything",
+            title = "Clear All Data?",
+            message = "Are you sure you want to permanently clear all Daily Quick Notes, Regular Notes, and Trash? This action cannot be undone.",
+            confirmLabel = "Delete Permanently",
             onConfirm = {
                 viewModel.clearAllData()
                 showClearConfirm = false

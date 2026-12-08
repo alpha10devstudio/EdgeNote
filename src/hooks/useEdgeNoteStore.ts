@@ -240,7 +240,9 @@ export function useEdgeNoteStore() {
       id: string | null;
       title: string;
       content: string;
+      contentHtml?: string;
       isPinned?: boolean;
+      isFavorite?: boolean;
       color?: string;
     }): RegularNote => {
       const now = Date.now();
@@ -250,9 +252,11 @@ export function useEdgeNoteStore() {
         id: targetId,
         title: resolvedTitle,
         content: params.content,
+        contentHtml: params.contentHtml ?? '',
         createdAt: now,
         updatedAt: now,
         isPinned: params.isPinned ?? false,
+        isFavorite: params.isFavorite ?? false,
         color: params.color ?? settings.defaultNoteColor,
         isTrashed: false,
         trashedAt: null,
@@ -265,7 +269,9 @@ export function useEdgeNoteStore() {
             ...existing,
             title: resolvedTitle,
             content: params.content,
+            contentHtml: params.contentHtml ?? existing.contentHtml ?? '',
             isPinned: params.isPinned ?? existing.isPinned,
+            isFavorite: params.isFavorite ?? existing.isFavorite ?? false,
             color: params.color ?? existing.color,
             updatedAt: now,
           };
@@ -283,6 +289,21 @@ export function useEdgeNoteStore() {
     const now = Date.now();
     setRegularNotes((prev) =>
       prev.map((n) => (n.id === id ? { ...n, isPinned: !n.isPinned, updatedAt: now } : n))
+    );
+  }, []);
+
+  const toggleFavoriteRegularNote = useCallback((id: string) => {
+    const now = Date.now();
+    setRegularNotes((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, isFavorite: !n.isFavorite, updatedAt: now } : n))
+    );
+  }, []);
+
+  const renameRegularNote = useCallback((id: string, newTitle: string) => {
+    const now = Date.now();
+    const resolved = newTitle.trim() || 'Untitled Note';
+    setRegularNotes((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, title: resolved, updatedAt: now } : n))
     );
   }, []);
 
@@ -336,6 +357,10 @@ export function useEdgeNoteStore() {
     setRegularNotes((prev) => prev.filter((n) => n.id !== id));
   }, []);
 
+  const bulkDeletePermanently = useCallback((ids: Set<string>) => {
+    setRegularNotes((prev) => prev.filter((n) => !ids.has(n.id)));
+  }, []);
+
   const emptyTrash = useCallback(() => {
     setRegularNotes((prev) => prev.filter((n) => !n.isTrashed));
   }, []);
@@ -348,7 +373,7 @@ export function useEdgeNoteStore() {
     return JSON.stringify(
       {
         app: 'EdgeNote',
-        version: 1,
+        version: 2,
         exportedAt: Date.now(),
         dailyNotes,
         quickEntries,
@@ -417,11 +442,14 @@ export function useEdgeNoteStore() {
     deleteQuickEntry,
     saveRegularNote,
     togglePinRegularNote,
+    toggleFavoriteRegularNote,
+    renameRegularNote,
     duplicateRegularNote,
     moveRegularNoteToTrash,
     bulkMoveToTrash,
     restoreRegularNote,
     deleteRegularNotePermanently,
+    bulkDeletePermanently,
     emptyTrash,
     updateSettings,
     exportBackupJson,

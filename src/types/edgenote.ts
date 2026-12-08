@@ -32,9 +32,11 @@ export interface RegularNote {
   id: string;
   title: string;
   content: string;
+  contentHtml?: string;
   createdAt: number;
   updatedAt: number;
   isPinned: boolean;
+  isFavorite?: boolean;
   color: string; // '' for default or hex
   isTrashed: boolean;
   trashedAt: number | null;

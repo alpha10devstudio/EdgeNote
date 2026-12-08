@@ -214,6 +214,16 @@ fun RegularNoteCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                if (note.isFavorite) {
+                    Icon(
+                        imageVector = Icons.Rounded.Star,
+                        contentDescription = "Favorite",
+                        tint = Color(0xFFFCD34D),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .padding(end = 2.dp)
+                    )
+                }
                 if (note.isPinned) {
                     Icon(
                         imageVector = Icons.Rounded.PushPin,
@@ -263,7 +273,7 @@ fun RegularNoteCard(
                         )
                         DropdownMenuItem(
                             text = { Text("Move to Trash", color = colors.error) },
-                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = colors.error) },
+                            leadingIcon = { OpenTrashBinIcon(tint = colors.error, modifier = Modifier.size(20.dp)) },
                             onClick = { menuExpanded = false; onMoveToTrash() }
                         )
                     }

@@ -86,6 +86,12 @@ interface RegularNoteDao {
     @Query("UPDATE regular_notes SET is_pinned = :pinned, updated_at = :updatedAt WHERE id = :id")
     suspend fun setPinned(id: String, pinned: Boolean, updatedAt: Long)
 
+    @Query("UPDATE regular_notes SET is_favorite = :favorite, updated_at = :updatedAt WHERE id = :id")
+    suspend fun setFavorite(id: String, favorite: Boolean, updatedAt: Long)
+
+    @Query("UPDATE regular_notes SET title = :title, updated_at = :updatedAt WHERE id = :id")
+    suspend fun updateTitle(id: String, title: String, updatedAt: Long)
+
     @Query("UPDATE regular_notes SET is_trashed = 1, is_pinned = 0, trashed_at = :trashedAt WHERE id = :id")
     suspend fun moveToTrash(id: String, trashedAt: Long)
 

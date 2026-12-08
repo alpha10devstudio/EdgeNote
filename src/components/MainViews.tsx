@@ -20,15 +20,17 @@ import {
   RotateCcw,
   Save,
   Search,
-  Settings as SettingsIcon,
   Share2,
   ShieldCheck,
   Smartphone,
+  Star,
   Trash2,
   Undo2,
   Upload,
   X,
 } from 'lucide-react';
+import { EdgeNoteLogoSymbol, OpenTrashBinIcon } from './BrandSplash';
+import { RichNoteEditor } from './RichNoteEditor';
 import {
   ACCENT_COLORS,
   DailyNoteDocument,
@@ -180,6 +182,9 @@ const NoteCard: React.FC<{
             <h3 className="text-[15px] font-semibold text-[var(--edge-text)] truncate">
               {note.title || 'Untitled Note'}
             </h3>
+            {note.isFavorite && (
+              <Star className="w-3.5 h-3.5 text-[#FCD34D] fill-[#FCD34D] shrink-0" />
+            )}
             {note.isPinned && (
               <Pin className="w-3.5 h-3.5 text-[var(--edge-accent)] shrink-0" />
             )}
@@ -262,7 +267,7 @@ const NoteCard: React.FC<{
                 }}
                 className="w-full px-3 py-2 text-left text-sm text-[var(--edge-error)] hover:bg-white/5 flex items-center gap-2.5"
               >
-                <Trash2 className="w-4 h-4" /> Move to Trash
+                <OpenTrashBinIcon className="w-4 h-4" /> Move to Trash
               </button>
             </div>
           )}
@@ -279,7 +284,6 @@ export const HomeView: React.FC<{
   quickEntries: QuickNoteEntry[];
   regularNotes: RegularNote[];
   settings: EdgeNoteSettings;
-  onOpenSettings: () => void;
   onOpenAllNotes: () => void;
   onOpenPinned: () => void;
   onOpenTrash: () => void;
@@ -297,7 +301,6 @@ export const HomeView: React.FC<{
   quickEntries,
   regularNotes,
   settings,
-  onOpenSettings,
   onOpenAllNotes,
   onOpenPinned,
   onOpenTrash,
@@ -385,34 +388,27 @@ export const HomeView: React.FC<{
 
   return (
     <div className="space-y-6 pb-24">
-      {/* Header */}
+      {/* Header (Launcher Icon + EdgeNote + Tagline on Left; Open Trash Bin on Right; Settings removed) */}
       <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[var(--edge-text)]">
-            EdgeNote
-          </h1>
-          <p className="text-xs text-[var(--edge-muted)] mt-0.5">
-            Quick Notes. Always Within Reach.
-          </p>
+        <div className="flex items-center gap-3 min-w-0">
+          <EdgeNoteLogoSymbol className="w-10 h-10 shrink-0" />
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold tracking-tight text-[var(--edge-text)] leading-tight">
+              EdgeNote
+            </h1>
+            <p className="text-xs text-[var(--edge-muted)] mt-0.5 truncate">
+              Quick Notes. Always Within Reach.
+            </p>
+          </div>
         </div>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onOpenTrash}
-            aria-label="Open Trash"
-            className="w-11 h-11 rounded-xl flex items-center justify-center text-[var(--edge-muted)] hover:text-[var(--edge-text)] hover:bg-black/5 dark:hover:bg-white/5"
-          >
-            <Trash2 className="w-5 h-5" />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            aria-label="Open Settings"
-            className="w-11 h-11 rounded-xl flex items-center justify-center text-[var(--edge-text)] hover:bg-black/5 dark:hover:bg-white/5"
-          >
-            <SettingsIcon className="w-5 h-5" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onOpenTrash}
+          aria-label="Open Trash"
+          className="w-11 h-11 rounded-xl flex items-center justify-center text-[var(--edge-muted)] hover:text-[var(--edge-text)] hover:bg-black/5 dark:hover:bg-white/5 shrink-0"
+        >
+          <OpenTrashBinIcon className="w-5 h-5" />
+        </button>
       </div>
 
       {/* Search */}
@@ -778,8 +774,8 @@ export const AllNotesView: React.FC<{
               }}
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[12px] bg-[#EF5350] text-white text-xs font-medium"
             >
-              <Trash2 className="w-4 h-4" />
-              <span>Delete</span>
+              <OpenTrashBinIcon className="w-4 h-4" />
+              <span>Move to Trash</span>
             </button>
           ) : (
             <>
@@ -1064,9 +1060,12 @@ export const TrashView: React.FC<{
   onBack: () => void;
   onRestore: (id: string) => void;
   onDeletePermanent: (id: string) => void;
+  onBulkDeletePermanent: (ids: Set<string>) => void;
   onEmptyTrash: () => void;
-}> = ({ notes, onBack, onRestore, onDeletePermanent, onEmptyTrash }) => {
-  const [confirmId, setConfirmId] = useState<string | null>(null);
+}> = ({ notes, onBack, onRestore, onDeletePermanent, onBulkDeletePermanent, onEmptyTrash }) => {
+  const [confirmNote, setConfirmNote] = useState<RegularNote | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
   const [confirmEmpty, setConfirmEmpty] = useState(false);
 
   const trashed = useMemo(
@@ -1077,94 +1076,158 @@ export const TrashView: React.FC<{
     [notes]
   );
 
+  const multiSelectMode = selectedIds.size > 0;
+
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
   return (
     <div className="space-y-4 pb-20">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={onBack}
-            aria-label="Back"
+            onClick={multiSelectMode ? () => setSelectedIds(new Set()) : onBack}
+            aria-label={multiSelectMode ? 'Cancel selection' : 'Back'}
             className="w-11 h-11 rounded-xl flex items-center justify-center text-[var(--edge-text)] hover:bg-black/5 dark:hover:bg-white/5"
           >
-            <ArrowLeft className="w-5 h-5" />
+            {multiSelectMode ? <X className="w-5 h-5" /> : <ArrowLeft className="w-5 h-5" />}
           </button>
-          <h1 className="text-xl font-bold text-[var(--edge-text)]">Trash</h1>
+          <h1 className="text-xl font-bold text-[var(--edge-text)]">
+            {multiSelectMode ? `${selectedIds.size} selected` : 'Trash'}
+          </h1>
         </div>
-        {trashed.length > 0 && (
+        {multiSelectMode ? (
           <button
             type="button"
-            onClick={() => setConfirmEmpty(true)}
-            className="px-3 py-2 rounded-[12px] text-xs font-medium text-[var(--edge-error)] border border-[var(--edge-error)]/40 hover:bg-[#EF5350]/10"
+            onClick={() => setConfirmBulkDelete(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-[12px] text-xs font-medium bg-[#EF5350] text-white hover:opacity-90"
           >
-            Empty Trash
+            <Trash2 className="w-3.5 h-3.5" /> Delete Permanently
           </button>
+        ) : (
+          trashed.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setConfirmEmpty(true)}
+              className="px-3 py-2 rounded-[12px] text-xs font-medium text-[var(--edge-error)] border border-[var(--edge-error)]/40 hover:bg-[#EF5350]/10"
+            >
+              Empty Trash
+            </button>
+          )
         )}
       </div>
 
       {trashed.length === 0 ? (
         <div className="rounded-[16px] bg-[var(--edge-surface)] border border-[var(--edge-divider)] p-10 text-center space-y-2">
-          <Trash2 className="w-7 h-7 text-[var(--edge-muted)] mx-auto" />
+          <OpenTrashBinIcon className="w-8 h-8 text-[var(--edge-muted)] mx-auto" />
           <div className="text-sm font-medium text-[var(--edge-text)]">Trash is empty</div>
         </div>
       ) : (
         <div className="space-y-3">
-          {trashed.map((note) => (
-            <div
-              key={note.id}
-              className="rounded-[16px] bg-[var(--edge-surface)] border border-[var(--edge-divider)] p-4 space-y-3"
-            >
-              <div>
-                <h3 className="text-[15px] font-semibold text-[var(--edge-text)]">
-                  {note.title || 'Untitled Note'}
-                </h3>
-                {note.content && (
-                  <p className="text-sm text-[var(--edge-muted)] line-clamp-2 mt-1">
-                    {note.content}
-                  </p>
-                )}
+          {trashed.map((note) => {
+            const isSelected = selectedIds.has(note.id);
+            return (
+              <div
+                key={note.id}
+                className={`rounded-[16px] border p-4 space-y-3 transition-colors ${
+                  isSelected
+                    ? 'bg-[#27365F]/30 border-[var(--edge-accent)]'
+                    : 'bg-[var(--edge-surface)] border-[var(--edge-divider)]'
+                }`}
+              >
+                <div className="flex items-start gap-3">
+                  <button
+                    type="button"
+                    onClick={() => toggleSelect(note.id)}
+                    aria-label={`Select ${note.title || 'Untitled Note'}`}
+                    className={`mt-0.5 w-5 h-5 rounded border flex items-center justify-center shrink-0 ${
+                      isSelected
+                        ? 'bg-[var(--edge-accent)] border-[var(--edge-accent)] text-[#101318]'
+                        : 'border-[var(--edge-muted)]'
+                    }`}
+                  >
+                    {isSelected && <Check className="w-3.5 h-3.5" />}
+                  </button>
+                  <div className="flex-1 min-w-0">
+                    <h3 className="text-[15px] font-semibold text-[var(--edge-text)]">
+                      {note.title || 'Untitled Note'}
+                    </h3>
+                    {note.content && (
+                      <p className="text-sm text-[var(--edge-muted)] line-clamp-2 mt-1">
+                        {note.content}
+                      </p>
+                    )}
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onRestore(note.id)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[12px] text-xs font-medium text-[var(--edge-accent)] hover:bg-white/5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" /> Restore
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmNote(note)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[12px] text-xs font-medium text-[var(--edge-error)] hover:bg-white/5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Delete Forever
+                  </button>
+                </div>
               </div>
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => onRestore(note.id)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[12px] text-xs font-medium text-[var(--edge-accent)] hover:bg-white/5"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" /> Restore
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmId(note.id)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[12px] text-xs font-medium text-[var(--edge-error)] hover:bg-white/5"
-                >
-                  <Trash2 className="w-3.5 h-3.5" /> Delete Forever
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
-      {confirmId && (
+      {confirmNote && (
         <ConfirmModal
-          title="Delete permanently?"
-          message="This note cannot be recovered after permanent deletion."
-          confirmLabel="Delete Forever"
+          title="Permanently Delete Note?"
+          message={`Are you sure you want to permanently delete "${confirmNote.title || 'Untitled Note'}"? This action cannot be undone.`}
+          confirmLabel="Delete Permanently"
           onConfirm={() => {
-            onDeletePermanent(confirmId);
-            setConfirmId(null);
+            onDeletePermanent(confirmNote.id);
+            setSelectedIds((prev) => {
+              const next = new Set(prev);
+              next.delete(confirmNote.id);
+              return next;
+            });
+            setConfirmNote(null);
           }}
-          onCancel={() => setConfirmId(null)}
+          onCancel={() => setConfirmNote(null)}
+        />
+      )}
+
+      {confirmBulkDelete && (
+        <ConfirmModal
+          title={`Permanently Delete ${selectedIds.size} Notes?`}
+          message="Are you sure you want to permanently delete the selected notes? This action cannot be undone."
+          confirmLabel="Delete Permanently"
+          onConfirm={() => {
+            onBulkDeletePermanent(selectedIds);
+            setSelectedIds(new Set());
+            setConfirmBulkDelete(false);
+          }}
+          onCancel={() => setConfirmBulkDelete(false)}
         />
       )}
 
       {confirmEmpty && (
         <ConfirmModal
           title="Empty Trash?"
-          message={`All ${trashed.length} notes in Trash will be permanently deleted.`}
-          confirmLabel="Empty Trash"
+          message={`Are you sure you want to permanently delete all ${trashed.length} notes in Trash? This action cannot be undone.`}
+          confirmLabel="Delete Permanently"
           onConfirm={() => {
             onEmptyTrash();
+            setSelectedIds(new Set());
             setConfirmEmpty(false);
           }}
           onCancel={() => setConfirmEmpty(false)}
@@ -1186,7 +1249,9 @@ export const FullNoteEditorView: React.FC<{
     id: string | null;
     title: string;
     content: string;
+    contentHtml?: string;
     isPinned?: boolean;
+    isFavorite?: boolean;
     color?: string;
   }) => RegularNote;
   onSaveQuick: (p: {
@@ -1215,10 +1280,50 @@ export const FullNoteEditorView: React.FC<{
   onBack,
   onNotify,
 }) => {
-  const existingRegular = kind === 'regular' && noteId ? regularNotes.find((n) => n.id === noteId) : null;
-  const existingQuick = kind === 'quick' && noteId ? quickEntries.find((e) => e.id === noteId) : null;
-  const existing = existingRegular || existingQuick;
+  if (kind === 'regular') {
+    const existingRegular = noteId ? regularNotes.find((n) => n.id === noteId) || null : null;
+    return (
+      <RichNoteEditor
+        noteId={noteId}
+        existing={existingRegular}
+        settings={settings}
+        onSaveRegular={onSaveRegular}
+        onDuplicateRegular={onDuplicateRegular}
+        onTrashRegular={onTrashRegular}
+        onBack={onBack}
+        onNotify={onNotify}
+      />
+    );
+  }
+  const existingQuick = noteId ? quickEntries.find((e) => e.id === noteId) || null : null;
+  return (
+    <QuickEntryEditorView
+      noteId={noteId}
+      existing={existingQuick}
+      settings={settings}
+      onSaveQuick={onSaveQuick}
+      onDeleteQuick={onDeleteQuick}
+      onBack={onBack}
+      onNotify={onNotify}
+    />
+  );
+};
 
+const QuickEntryEditorView: React.FC<{
+  noteId: string | null;
+  existing: QuickNoteEntry | null;
+  settings: EdgeNoteSettings;
+  onSaveQuick: (p: {
+    entryId: string | null;
+    title: string;
+    content: string;
+    isPinned?: boolean;
+    color?: string;
+  }) => QuickNoteEntry;
+  onDeleteQuick: (id: string) => void;
+  onBack: () => void;
+  onNotify: (msg: string) => void;
+}> = ({ noteId, existing, settings, onSaveQuick, onDeleteQuick, onBack, onNotify }) => {
   const [activeId, setActiveId] = useState<string | null>(noteId);
   const [title, setTitle] = useState(existing?.title ?? '');
   const [content, setContent] = useState(existing?.content ?? '');
@@ -1231,13 +1336,8 @@ export const FullNoteEditorView: React.FC<{
 
   const persistNow = () => {
     if (!activeId && !title.trim() && !content.trim()) return;
-    if (kind === 'quick') {
-      const saved = onSaveQuick({ entryId: activeId, title, content, isPinned, color });
-      setActiveId(saved.id);
-    } else {
-      const saved = onSaveRegular({ id: activeId, title, content, isPinned, color });
-      setActiveId(saved.id);
-    }
+    const saved = onSaveQuick({ entryId: activeId, title, content, isPinned, color });
+    setActiveId(saved.id);
     setSaveStatus('Saved');
   };
 
@@ -1271,7 +1371,7 @@ export const FullNoteEditorView: React.FC<{
           </button>
           <div className="min-w-0">
             <div className="text-sm font-semibold text-[var(--edge-text)] truncate">
-              {kind === 'quick' ? 'Daily Quick Entry' : 'Note Editor'}
+              Daily Quick Entry
             </div>
             <div
               className={`text-xs ${
@@ -1343,19 +1443,6 @@ export const FullNoteEditorView: React.FC<{
           >
             <Copy className="w-5 h-5" />
           </button>
-          {kind === 'regular' && activeId && (
-            <button
-              type="button"
-              onClick={() => {
-                onDuplicateRegular(activeId);
-                onNotify('Note duplicated');
-              }}
-              aria-label="Duplicate Note"
-              className="w-11 h-11 rounded-xl flex items-center justify-center text-[var(--edge-text)]"
-            >
-              <Files className="w-5 h-5" />
-            </button>
-          )}
           <button
             type="button"
             onClick={() => {
@@ -1373,8 +1460,7 @@ export const FullNoteEditorView: React.FC<{
               onClick={() => {
                 if (settings.confirmBeforeDelete) setShowDeleteConfirm(true);
                 else {
-                  if (kind === 'quick') onDeleteQuick(activeId);
-                  else onTrashRegular(activeId);
+                  onDeleteQuick(activeId);
                   onBack();
                 }
               }}
@@ -1435,16 +1521,11 @@ export const FullNoteEditorView: React.FC<{
 
       {showDeleteConfirm && activeId && (
         <ConfirmModal
-          title={kind === 'quick' ? 'Delete quick entry?' : 'Move note to Trash?'}
-          message={
-            kind === 'quick'
-              ? 'This entry will be removed from its daily document.'
-              : 'This note will be moved to Trash.'
-          }
-          confirmLabel={kind === 'quick' ? 'Delete' : 'Move to Trash'}
+          title="Permanently Delete Entry?"
+          message="Are you sure you want to permanently delete this quick entry? This action cannot be undone."
+          confirmLabel="Delete Permanently"
           onConfirm={() => {
-            if (kind === 'quick') onDeleteQuick(activeId);
-            else onTrashRegular(activeId);
+            onDeleteQuick(activeId);
             setShowDeleteConfirm(false);
             onBack();
           }}
@@ -1886,9 +1967,9 @@ export const SettingsView: React.FC<{
 
       {confirmClear && (
         <ConfirmModal
-          title="Clear all EdgeNote data?"
-          message="This permanently removes all Daily Quick Notes, Regular Notes, and Trash."
-          confirmLabel="Clear Everything"
+          title="Clear All Data?"
+          message="Are you sure you want to permanently clear all Daily Quick Notes, Regular Notes, and Trash? This action cannot be undone."
+          confirmLabel="Delete Permanently"
           onConfirm={() => {
             onClearAll();
             setConfirmClear(false);

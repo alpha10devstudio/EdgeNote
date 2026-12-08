@@ -48,10 +48,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _selectedDailyDate = MutableStateFlow<String?>(null)
     val selectedDailyDate: StateFlow<String?> = _selectedDailyDate.asStateFlow()
 
+    private val _initReady = MutableStateFlow(false)
+    val initReady: StateFlow<Boolean> = _initReady.asStateFlow()
+
+    private val _initProgress = MutableStateFlow(0.15f)
+    val initProgress: StateFlow<Float> = _initProgress.asStateFlow()
+
+    private val _initError = MutableStateFlow<String?>(null)
+    val initError: StateFlow<String?> = _initError.asStateFlow()
+
     init {
         viewModelScope.launch {
-            settingsStore.settingsFlow.collect { current ->
-                repository.purgeExpiredTrash(current.trashRetentionDays)
+            runCatching {
+                _initProgress.value = 0.35f
+                settingsStore.settingsFlow.collect { current ->
+                    _initProgress.value = 0.75f
+                    repository.purgeExpiredTrash(current.trashRetentionDays)
+                    _initProgress.value = 1.0f
+                    _initReady.value = true
+                }
+            }.onFailure { err ->
+                _initError.value = err.message ?: "Failed to initialize workspace"
+                _initReady.value = true
             }
         }
     }
@@ -88,12 +106,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         id: String?,
         title: String,
         content: String,
+        contentHtml: String = "",
         isPinned: Boolean,
+        isFavorite: Boolean = false,
         color: Long
-    ): RegularNoteEntity = repository.saveRegularNote(id, title, content, isPinned, color)
+    ): RegularNoteEntity = repository.saveRegularNote(id, title, content, contentHtml, isPinned, isFavorite, color)
 
     fun togglePinRegularNote(id: String) {
         viewModelScope.launch { repository.togglePinRegularNote(id) }
+    }
+
+    fun toggleFavoriteRegularNote(id: String) {
+        viewModelScope.launch { repository.toggleFavoriteRegularNote(id) }
+    }
+
+    fun renameRegularNote(id: String, newTitle: String) {
+        viewModelScope.launch { repository.renameRegularNote(id, newTitle) }
     }
 
     fun duplicateRegularNote(id: String) {
@@ -116,6 +144,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun deleteRegularNotePermanently(id: String) {
         viewModelScope.launch { repository.deleteRegularNotePermanently(id) }
+    }
+
+    fun bulkDeletePermanently(ids: Collection<String>) {
+        viewModelScope.launch {
+            ids.forEach { repository.deleteRegularNotePermanently(it) }
+        }
     }
 
     fun emptyTrash() {

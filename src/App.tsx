@@ -5,9 +5,13 @@ import {
   FolderOpen,
   Pin,
   Settings,
-  Trash2,
 } from 'lucide-react';
 import { useEdgeNoteStore } from './hooks/useEdgeNoteStore';
+import {
+  AnimatedSplashScreen,
+  EdgeNoteLogoSymbol,
+  OpenTrashBinIcon,
+} from './components/BrandSplash';
 import { FloatingOverlay, FloatingOverlayMode } from './components/FloatingOverlay';
 import {
   AllNotesView,
@@ -31,6 +35,7 @@ type ActiveRoute =
 
 export default function App() {
   const store = useEdgeNoteStore();
+  const [showSplash, setShowSplash] = useState(true);
   const [route, setRoute] = useState<ActiveRoute>({ name: 'notes' });
   const [overlayMode, setOverlayMode] = useState<FloatingOverlayMode>('HANDLE');
   const [toast, setToast] = useState<string | null>(null);
@@ -64,15 +69,21 @@ export default function App() {
       style={{ fontSize: `${store.settings.fontSizeScale}rem` }}
       className="min-h-screen bg-[var(--edge-bg)] text-[var(--edge-text)] flex"
     >
+      {showSplash && (
+        <AnimatedSplashScreen ready onFinished={() => setShowSplash(false)} />
+      )}
       {/* Desktop Navigation Rail */}
       <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-[var(--edge-divider)] bg-[var(--edge-surface)] p-4 justify-between">
         <div className="space-y-6">
-          <div className="px-2 pt-1">
-            <div className="text-lg font-bold tracking-tight text-[var(--edge-text)]">
-              EdgeNote
-            </div>
-            <div className="text-xs text-[var(--edge-muted)]">
-              Quick Notes. Always Within Reach.
+          <div className="px-2 pt-1 flex items-center gap-2.5">
+            <EdgeNoteLogoSymbol className="w-8 h-8 shrink-0" />
+            <div className="min-w-0">
+              <div className="text-base font-bold tracking-tight text-[var(--edge-text)] leading-tight">
+                EdgeNote
+              </div>
+              <div className="text-[10px] text-[var(--edge-muted)] truncate">
+                Quick Notes. Always Within Reach.
+              </div>
             </div>
           </div>
 
@@ -119,7 +130,7 @@ export default function App() {
                     : 'text-[var(--edge-muted)] hover:text-[var(--edge-text)] hover:bg-black/5 dark:hover:bg-white/5'
                 }`}
               >
-                <Trash2 className="w-4 h-4 shrink-0" />
+                <OpenTrashBinIcon className="w-4 h-4 shrink-0" />
                 <span>Trash</span>
               </button>
             </div>
@@ -149,7 +160,6 @@ export default function App() {
               quickEntries={store.quickEntries}
               regularNotes={store.regularNotes}
               settings={store.settings}
-              onOpenSettings={() => setRoute({ name: 'settings' })}
               onOpenAllNotes={() => setRoute({ name: 'all_notes' })}
               onOpenPinned={() => setRoute({ name: 'pinned' })}
               onOpenTrash={() => setRoute({ name: 'trash' })}
@@ -222,6 +232,7 @@ export default function App() {
               onBack={() => setRoute({ name: 'notes' })}
               onRestore={store.restoreRegularNote}
               onDeletePermanent={store.deleteRegularNotePermanently}
+              onBulkDeletePermanent={store.bulkDeletePermanently}
               onEmptyTrash={store.emptyTrash}
             />
           )}

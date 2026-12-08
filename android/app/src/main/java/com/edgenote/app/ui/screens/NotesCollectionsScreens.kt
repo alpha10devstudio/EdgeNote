@@ -25,6 +25,7 @@ import com.edgenote.app.data.preferences.ViewMode
 import com.edgenote.app.ui.components.ConfirmDialog
 import com.edgenote.app.ui.components.DateFormatUtils
 import com.edgenote.app.ui.components.EdgeSearchBar
+import com.edgenote.app.ui.components.OpenTrashBinIcon
 import com.edgenote.app.ui.components.RegularNoteCard
 import com.edgenote.app.ui.components.applySort
 import com.edgenote.app.ui.theme.LocalEdgeNoteColors
@@ -132,7 +133,7 @@ fun AllNotesScreen(
                         },
                         modifier = Modifier.size(48.dp)
                     ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete selected", tint = colors.error)
+                        OpenTrashBinIcon(tint = colors.error, modifier = Modifier.size(22.dp))
                     }
                 } else {
                     IconButton(
@@ -557,11 +558,16 @@ fun TrashScreen(
     onBack: () -> Unit,
     onRestore: (String) -> Unit,
     onDeletePermanently: (String) -> Unit,
+    onBulkDeletePermanently: (Collection<String>) -> Unit,
     onEmptyTrash: () -> Unit
 ) {
     val colors = LocalEdgeNoteColors.current
     var pendingDelete by remember { mutableStateOf<RegularNoteEntity?>(null) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var confirmBulkDelete by remember { mutableStateOf(false) }
     var confirmEmpty by remember { mutableStateOf(false) }
+
+    val multiSelectMode = selectedIds.isNotEmpty()
 
     Column(
         modifier = Modifier
@@ -574,16 +580,29 @@ fun TrashScreen(
                 .padding(vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colors.primaryText)
+            IconButton(
+                onClick = { if (multiSelectMode) selectedIds = emptySet() else onBack() },
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = if (multiSelectMode) Icons.Rounded.Close else Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = if (multiSelectMode) "Cancel selection" else "Back",
+                    tint = colors.primaryText
+                )
             }
             Text(
-                text = "Trash",
+                text = if (multiSelectMode) "${selectedIds.size} selected" else "Trash",
                 style = MaterialTheme.typography.titleLarge,
                 color = colors.primaryText,
                 modifier = Modifier.weight(1f)
             )
-            if (trashedNotes.isNotEmpty()) {
+            if (multiSelectMode) {
+                TextButton(onClick = { confirmBulkDelete = true }) {
+                    Icon(Icons.Rounded.DeleteForever, null, tint = colors.error, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Delete Permanently", color = colors.error)
+                }
+            } else if (trashedNotes.isNotEmpty()) {
                 TextButton(onClick = { confirmEmpty = true }) {
                     Text("Empty Trash", color = colors.error)
                 }
@@ -593,7 +612,7 @@ fun TrashScreen(
         if (trashedNotes.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Icon(Icons.Rounded.DeleteSweep, null, tint = colors.secondaryText, modifier = Modifier.size(40.dp))
+                    OpenTrashBinIcon(tint = colors.secondaryText, modifier = Modifier.size(42.dp))
                     Spacer(modifier = Modifier.height(8.dp))
                     Text("Trash is empty", style = MaterialTheme.typography.titleMedium, color = colors.primaryText)
                 }
@@ -604,18 +623,30 @@ fun TrashScreen(
                 contentPadding = PaddingValues(bottom = 24.dp)
             ) {
                 items(trashedNotes, key = { it.id }) { note ->
+                    val isSelected = selectedIds.contains(note.id)
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = colors.primarySurface,
-                        border = BorderStroke(1.dp, colors.divider),
+                        color = if (isSelected) colors.floatingActionBar.copy(alpha = 0.4f) else colors.primarySurface,
+                        border = BorderStroke(1.dp, if (isSelected) colors.primaryAccent else colors.divider),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = note.title.ifBlank { "Untitled Note" },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.primaryText
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(
+                                    checked = isSelected,
+                                    onCheckedChange = {
+                                        selectedIds = if (isSelected) selectedIds - note.id else selectedIds + note.id
+                                    },
+                                    colors = CheckboxDefaults.colors(checkedColor = colors.primaryAccent)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = note.title.ifBlank { "Untitled Note" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colors.primaryText,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
                             if (note.content.isNotBlank()) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
@@ -650,24 +681,40 @@ fun TrashScreen(
 
     pendingDelete?.let { note ->
         ConfirmDialog(
-            title = "Delete permanently?",
-            message = "\"${note.title.ifBlank { "Untitled Note" }}\" cannot be recovered after deletion.",
-            confirmLabel = "Delete Forever",
+            title = "Permanently Delete Note?",
+            message = "Are you sure you want to permanently delete \"${note.title.ifBlank { "Untitled Note" }}\"? This action cannot be undone.",
+            confirmLabel = "Delete Permanently",
             onConfirm = {
                 onDeletePermanently(note.id)
+                selectedIds = selectedIds - note.id
                 pendingDelete = null
             },
             onDismiss = { pendingDelete = null }
         )
     }
 
+    if (confirmBulkDelete) {
+        ConfirmDialog(
+            title = "Permanently Delete ${selectedIds.size} Notes?",
+            message = "Are you sure you want to permanently delete the selected notes? This action cannot be undone.",
+            confirmLabel = "Delete Permanently",
+            onConfirm = {
+                onBulkDeletePermanently(selectedIds)
+                selectedIds = emptySet()
+                confirmBulkDelete = false
+            },
+            onDismiss = { confirmBulkDelete = false }
+        )
+    }
+
     if (confirmEmpty) {
         ConfirmDialog(
             title = "Empty Trash?",
-            message = "All ${trashedNotes.size} notes in Trash will be permanently deleted.",
-            confirmLabel = "Empty Trash",
+            message = "Are you sure you want to permanently delete all ${trashedNotes.size} notes in Trash? This action cannot be undone.",
+            confirmLabel = "Delete Permanently",
             onConfirm = {
                 onEmptyTrash()
+                selectedIds = emptySet()
                 confirmEmpty = false
             },
             onDismiss = { confirmEmpty = false }

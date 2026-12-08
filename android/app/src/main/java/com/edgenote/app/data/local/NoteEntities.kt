@@ -71,12 +71,16 @@ data class RegularNoteEntity(
     val title: String,
     @ColumnInfo(name = "content")
     val content: String,
+    @ColumnInfo(name = "content_html", defaultValue = "")
+    val contentHtml: String = "",
     @ColumnInfo(name = "created_at")
     val createdAt: Long,
     @ColumnInfo(name = "updated_at")
     val updatedAt: Long,
     @ColumnInfo(name = "is_pinned")
     val isPinned: Boolean = false,
+    @ColumnInfo(name = "is_favorite", defaultValue = "0")
+    val isFavorite: Boolean = false,
     @ColumnInfo(name = "color")
     val color: Long = 0L,
     @ColumnInfo(name = "is_trashed")

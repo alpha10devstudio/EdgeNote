@@ -96,46 +96,41 @@ fun HomeScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Header
+            // Header (Logo Symbol + EdgeNote + Tagline on Left; Open Trash Bin Icon on Right; Settings removed)
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text(
-                            text = "EdgeNote",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = colors.primaryText
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        com.edgenote.app.ui.components.EdgeNoteLogoSymbol(
+                            modifier = Modifier.size(40.dp)
                         )
-                        Text(
-                            text = "Quick Notes. Always Within Reach.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.secondaryText
-                        )
+                        Column {
+                            Text(
+                                text = "EdgeNote",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = colors.primaryText
+                            )
+                            Text(
+                                text = "Quick Notes. Always Within Reach.",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.secondaryText
+                            )
+                        }
                     }
-                    Row {
-                        IconButton(
-                            onClick = onOpenTrash,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DeleteOutline,
-                                contentDescription = "Trash",
-                                tint = colors.secondaryText
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenSettings,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Settings",
-                                tint = colors.primaryText
-                            )
-                        }
+                    IconButton(
+                        onClick = onOpenTrash,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        com.edgenote.app.ui.components.OpenTrashBinIcon(
+                            tint = colors.secondaryText,
+                            modifier = Modifier.size(24.dp)
+                        )
                     }
                 }
             }

@@ -118,15 +118,21 @@ class FloatingService : Service() {
     }
 
     private fun startForegroundNotification() {
-        val channelId = "edgenote_floating_channel"
+        val channelId = "edgenote_floating_channel_v2"
         val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            // Remove legacy channel whose badge flag defaulted to true
+            runCatching { nm.deleteNotificationChannel("edgenote_floating_channel") }
             val channel = NotificationChannel(
                 channelId,
                 "EdgeNote Floating Handle",
                 NotificationManager.IMPORTANCE_MIN
             ).apply {
                 description = "Keeps the EdgeNote floating edge handle ready over other apps"
+                setShowBadge(false)
+                enableLights(false)
+                enableVibration(false)
+                setSound(null, null)
             }
             nm.createNotificationChannel(channel)
         }
@@ -145,6 +151,9 @@ class FloatingService : Service() {
             .setContentIntent(openIntent)
             .setOngoing(true)
             .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setNumber(0)
+            .setBadgeIconType(NotificationCompat.BADGE_ICON_NONE)
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -446,7 +455,16 @@ class FloatingService : Service() {
 
         saveIndicator.value = "Saving..."
         if (editingIsRegular.value) {
-            val saved = app.repository.saveRegularNote(id, title, content, editingPinned.value, editingColor.value)
+            val existing = id?.let { app.repository.getRegularNoteById(it) }
+            val saved = app.repository.saveRegularNote(
+                id = id,
+                title = title,
+                content = content,
+                contentHtml = existing?.contentHtml ?: "",
+                isPinned = editingPinned.value,
+                isFavorite = existing?.isFavorite ?: false,
+                color = editingColor.value
+            )
             editingId.value = saved.id
         } else {
             val saved = app.repository.saveQuickEntry(id, title, content, editingPinned.value, editingColor.value)

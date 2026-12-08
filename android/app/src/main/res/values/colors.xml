@@ -1,6 +1,8 @@
 <resources>
     <color name="edge_main_bg">#101318</color>
+    <color name="edge_splash_bg">#101116</color>
     <color name="edge_primary_surface">#1B2028</color>
     <color name="edge_accent">#A5B4FC</color>
+    <color name="edge_icon_fg">#171B36</color>
     <color name="edge_action_bar">#27365F</color>
 </resources>
