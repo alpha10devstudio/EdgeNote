@@ -1,0 +1,6 @@
+{
+  "name": "EdgeNote",
+  "description": "EdgeNote — Fast, focused note-taking workspace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
