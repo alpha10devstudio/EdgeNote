@@ -1,0 +1,6 @@
+<resources>
+    <string name="app_name">EdgeNote</string>
+    <string name="app_tagline">Quick Notes. Always Within Reach.</string>
+    <string name="floating_channel_name">EdgeNote Floating Handle</string>
+    <string name="floating_channel_desc">Keeps the floating EdgeNote edge handle ready over other apps</string>
+</resources>

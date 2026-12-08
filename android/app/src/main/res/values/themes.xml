@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.EdgeNote" parent="android:Theme.Material.NoActionBar">
+        <item name="android:statusBarColor">@color/edge_main_bg</item>
+        <item name="android:navigationBarColor">@color/edge_main_bg</item>
+        <item name="android:windowBackground">@color/edge_main_bg</item>
+    </style>
+</resources>
