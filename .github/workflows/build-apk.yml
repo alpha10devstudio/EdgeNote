@@ -13,7 +13,7 @@ on:
 
 jobs:
   build-apk:
-    name: Build Debug APK
+    name: Build EdgeNote APK
     runs-on: ubuntu-latest
 
     steps:
@@ -26,19 +26,78 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Accept Android SDK Licenses & Install SDK 35
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
+          if [ -z "$SDKMANAGER" ]; then
+            echo "sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
 
-      - name: Build EdgeNote Debug APK
+      - name: Prepare Release Keystore from GitHub Secrets
+        env:
+          S_KEYSTORE_1: ${{ secrets.KEYSTORE_BASE64 }}
+          S_KEYSTORE_2: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          S_KEYSTORE_3: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          S_KEYSTORE_4: ${{ secrets.SIGNING_KEY }}
+          S_KEYSTORE_5: ${{ secrets.KEYSTORE }}
+          S_STORE_PW_1: ${{ secrets.KEYSTORE_PASSWORD }}
+          S_STORE_PW_2: ${{ secrets.STORE_PASSWORD }}
+          S_STORE_PW_3: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          S_STORE_PW_4: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          S_ALIAS_1: ${{ secrets.KEY_ALIAS }}
+          S_ALIAS_2: ${{ secrets.ANDROID_KEY_ALIAS }}
+          S_ALIAS_3: ${{ secrets.ALIAS }}
+          S_ALIAS_4: ${{ secrets.SIGNING_KEY_ALIAS }}
+          S_KEY_PW_1: ${{ secrets.KEY_PASSWORD }}
+          S_KEY_PW_2: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          S_KEY_PW_3: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          KEYSTORE_B64="${S_KEYSTORE_1:-${S_KEYSTORE_2:-${S_KEYSTORE_3:-${S_KEYSTORE_4:-${S_KEYSTORE_5:-}}}}}"
+          STORE_PW="${S_STORE_PW_1:-${S_STORE_PW_2:-${S_STORE_PW_3:-${S_STORE_PW_4:-}}}}"
+          ALIAS_VAL="${S_ALIAS_1:-${S_ALIAS_2:-${S_ALIAS_3:-${S_ALIAS_4:-}}}}"
+          KEY_PW="${S_KEY_PW_1:-${S_KEY_PW_2:-${S_KEY_PW_3:-}}}"
+
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$STORE_PW" ] && [ -n "$ALIAS_VAL" ] && [ -n "$KEY_PW" ]; then
+            KEYSTORE_PATH="${{ github.workspace }}/android/app/release.keystore"
+            printf '%s' "$KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > "$KEYSTORE_PATH"
+            echo "SIGNING_STORE_FILE=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+            echo "SIGNING_STORE_PASSWORD=$STORE_PW" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_ALIAS=$ALIAS_VAL" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_PASSWORD=$KEY_PW" >> "$GITHUB_ENV"
+            echo "HAS_RELEASE_SIGNING=true" >> "$GITHUB_ENV"
+            echo "Release signing configured."
+          else
+            echo "HAS_RELEASE_SIGNING=false" >> "$GITHUB_ENV"
+            echo "Release signing secrets not matched; building Debug APK."
+          fi
+
+      - name: Build Signed Release APK
+        if: env.HAS_RELEASE_SIGNING == 'true'
+        working-directory: ./android
+        run: gradle assembleRelease --no-daemon
+
+      - name: Build Debug APK
         working-directory: ./android
         run: gradle assembleDebug --no-daemon
 
-      - name: Upload EdgeNote APK Artifact
+      - name: Upload Signed Release APK
+        if: env.HAS_RELEASE_SIGNING == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: EdgeNote-release-signed-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: EdgeNote-debug-apk
